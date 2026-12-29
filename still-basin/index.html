@@ -1,1 +1,181 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1417" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>ТИХАЯ ЧАША — Still Basin</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+        "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.39.6/build/index.js",
+        "n8ao": "https://cdn.jsdelivr.net/npm/n8ao@2.1.1/dist/N8AO.js",
+        "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.18/build/index.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <div id="stage">
+      <canvas id="game-canvas" aria-label="Still Basin 3D canvas"></canvas>
+      <div id="underwater-tint" aria-hidden="true"></div>
 
+      <!-- Джойстик слева (всегда доступен при скрытом UI) -->
+      <div id="joystick-zone" class="touch-only" aria-label="Виртуальный джойстик">
+        <div id="joystick-base">
+          <div id="joystick-knob"></div>
+        </div>
+      </div>
+
+      <!-- Кнопка возврата интерфейса -->
+      <button id="btn-show-ui" class="hud-btn hud-icon-btn" title="Показать интерфейс (H)" aria-label="Показать интерфейс" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </button>
+
+      <!-- Основной HUD -->
+      <div id="hud">
+        <div class="hud-top-right">
+          <button id="btn-hide-ui" class="hud-btn hud-icon-btn" title="Скрыть интерфейс (H)" aria-label="Скрыть интерфейс">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/>
+              <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/>
+              <line x1="2" y1="2" x2="22" y2="22"/>
+            </svg>
+          </button>
+          <button id="btn-fullscreen" class="hud-btn hud-icon-btn" title="Полный экран" aria-label="Полный экран">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"/>
+              <polyline points="9 21 3 21 3 15"/>
+              <line x1="21" y1="3" x2="14" y2="10"/>
+              <line x1="3" y1="21" x2="10" y2="14"/>
+            </svg>
+          </button>
+          <button id="btn-pause" class="hud-btn hud-icon-btn" title="Пауза (Esc)" aria-label="Пауза">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="8" y1="5" x2="8" y2="19"/>
+              <line x1="16" y1="5" x2="16" y2="19"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="hud-bottom-right touch-only">
+          <button id="btn-flashlight" class="hud-btn hud-action-btn" title="Фонарик (F)" aria-label="Фонарик" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 2h6l1 6H8l1-6z"/>
+              <path d="M8 8l2 4v9a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1v-9l2-4"/>
+              <line x1="12" y1="14" x2="12" y2="16"/>
+            </svg>
+          </button>
+          <button id="btn-crouch" class="hud-btn hud-action-btn" title="Присесть (C)" aria-label="Присесть" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="5.5" r="2.2"/>
+              <path d="M12 8.5v4l-3.5 3.5L10 20"/>
+              <path d="M12 12.5l4 2.5-1.5 5"/>
+            </svg>
+          </button>
+          <button id="btn-sprint" class="hud-btn hud-action-btn" title="Бег (Shift)" aria-label="Бег" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 4a2 2 0 1 0 0 .01"/>
+              <path d="M7 20l3-5 3 2 2-5-3-2-3 2"/>
+              <path d="M15 10l3 2 2-2"/>
+              <path d="M13 17l4 3"/>
+            </svg>
+          </button>
+        </div>
+
+        <div id="hud-hints" class="desktop-only">
+          <span>WASD — шаг</span>
+          <span>Shift — бег</span>
+          <span>C — присесть</span>
+          <span>F — фонарик</span>
+          <span>H — интерфейс</span>
+          <span>Esc — пауза</span>
+        </div>
+
+        <div id="hud-stats" hidden></div>
+      </div>
+
+      <!-- Экран загрузки -->
+      <div id="loading-screen" class="overlay-screen">
+        <div class="overlay-card">
+          <div class="title-main">ТИХАЯ ЧАША</div>
+          <div class="title-sub">STILL BASIN</div>
+          <div class="progress-bar"><div id="loading-fill"></div></div>
+          <div id="loading-text" class="overlay-note">Подготовка плитки и света…</div>
+        </div>
+      </div>
+
+      <!-- Стартовый экран -->
+      <div id="start-screen" class="overlay-screen" hidden>
+        <div class="overlay-card">
+          <div class="title-main">ТИХАЯ ЧАША</div>
+          <div class="title-sub">STILL BASIN · ЗАЛ 001</div>
+          <button id="btn-start" class="primary-btn">Нажмите, чтобы начать</button>
+          <div class="overlay-note">На телефоне удобнее в горизонтальном положении. Полный экран доступен в углу.</div>
+        </div>
+      </div>
+
+      <!-- Базовая пауза (полное меню настроек будет на Этапе 7) -->
+      <div id="pause-screen" class="overlay-screen" hidden>
+        <div class="overlay-card pause-card">
+          <div class="title-sub">ПАУЗА · ЭТАП 2</div>
+          <div class="pause-row">
+            <label for="sel-quality">Качество</label>
+            <select id="sel-quality">
+              <option value="low">Низкое</option>
+              <option value="medium" selected>Среднее</option>
+              <option value="high">Высокое</option>
+            </select>
+          </div>
+          <div class="pause-row">
+            <label for="sel-resolution">Разрешение</label>
+            <select id="sel-resolution">
+              <option value="480">480p</option>
+              <option value="720" selected>720p</option>
+              <option value="1080">1080p</option>
+            </select>
+          </div>
+          <div class="pause-row">
+            <label for="chk-smooth">Плавная камера</label>
+            <input id="chk-smooth" type="checkbox" checked />
+          </div>
+          <div class="pause-row">
+            <label for="chk-bob">Покачивание (head bob)</label>
+            <input id="chk-bob" type="checkbox" checked />
+          </div>
+          <button id="btn-resume" class="primary-btn">Продолжить</button>
+          <div class="overlay-note">Расширенное меню эффектов, FOV и звука появится на Этапах 6–7.</div>
+        </div>
+      </div>
+
+      <!-- Подсказка повернуть телефон -->
+      <div id="rotate-hint" aria-hidden="true">
+        <div>Поверните телефон горизонтально для лучшего обзора</div>
+      </div>
+
+      <!-- Экран ошибок (виден и на телефоне без консоли) -->
+      <div id="error-overlay" hidden>
+        <div class="error-box">
+          <div class="error-title">Ошибка игры</div>
+          <pre id="error-log"></pre>
+          <div class="error-actions">
+            <button id="btn-copy-error" type="button">Копировать</button>
+            <button id="btn-close-error" type="button">Скрыть</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
