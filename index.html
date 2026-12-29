@@ -8,11 +8,68 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <title>ТИХАЯ ЧАША — Still Basin</title>
   <link rel="stylesheet" href="./style.css" />
+  <script>
+    (function () {
+      const earlyErrors = [];
+      function showEarlyError(title, detail) {
+        const line = `[${new Date().toLocaleTimeString('ru-RU')}] ${title}\n${detail}`;
+        earlyErrors.push(line);
+        const overlay = document.getElementById('error-overlay');
+        const log = document.getElementById('error-log');
+        if (overlay && log) {
+          log.textContent = earlyErrors.join('\n\n────────────────────────\n\n');
+          overlay.hidden = false;
+        }
+      }
+      window.__showEarlyError = showEarlyError;
+
+      window.addEventListener('error', function (e) {
+        if (e.target && e.target !== window && (e.target.src || e.target.href)) {
+          showEarlyError('Не загрузился файл', e.target.src || e.target.href);
+          return;
+        }
+        const loc = e.filename ? `\n${e.filename}:${e.lineno}:${e.colno}` : '';
+        const err = e.error && e.error.stack ? e.error.stack : (e.message || String(e));
+        showEarlyError('JS Error', err + loc);
+      }, true);
+
+      window.addEventListener('unhandledrejection', function (e) {
+        const r = e.reason;
+        showEarlyError('Promise Error', r && r.stack ? r.stack : String(r));
+      });
+
+      document.addEventListener('DOMContentLoaded', function () {
+        const btnCopy = document.getElementById('btn-copy-error');
+        const btnClose = document.getElementById('btn-close-error');
+        const overlay = document.getElementById('error-overlay');
+        const log = document.getElementById('error-log');
+        if (earlyErrors.length && overlay && log) {
+          log.textContent = earlyErrors.join('\n\n────────────────────────\n\n');
+          overlay.hidden = false;
+        }
+        btnCopy && btnCopy.addEventListener('click', function () {
+          navigator.clipboard && navigator.clipboard.writeText(log ? log.textContent : '');
+        });
+        btnClose && btnClose.addEventListener('click', function () {
+          if (overlay) overlay.hidden = true;
+        });
+
+        setTimeout(function () {
+          const loading = document.getElementById('loading-screen');
+          const txt = document.getElementById('loading-text');
+          if (loading && !loading.hidden && txt && !earlyErrors.length) {
+            txt.textContent = 'Долгая загрузка библиотек с CDN… Проверьте интернет или обновите страницу.';
+          }
+        }, 10000);
+      });
+    })();
+  </script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+        "three/examples/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/",
         "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.39.6/build/index.js",
         "n8ao": "https://cdn.jsdelivr.net/npm/n8ao@2.1.1/dist/N8AO.js",
         "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.18/build/index.module.js"
