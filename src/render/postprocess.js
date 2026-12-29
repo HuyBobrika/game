@@ -36,7 +36,6 @@ export class PostPipeline {
       frameBufferType: THREE.HalfFloatType,
       multisampling: 0,
     });
-    composer.setPixelRatio(1);
     composer.setSize(width, height, false);
 
     const renderPass = new RenderPass(this.scene, this.camera);
