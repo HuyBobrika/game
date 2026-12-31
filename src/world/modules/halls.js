@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {
   buildWallsWithDoors,
   buildDeckWithPool,
-  buildSolidFloor,
   buildSolidCeiling,
   buildSkylightCeiling,
   buildPoolStepsX,
@@ -37,7 +36,6 @@ export function buildWhiteHall(ctx) {
 
   buildWallsWithDoors(ctx, ctx.room.wallTile || 'whiteMosaic');
 
-  // 11 точных непересекающихся плит пола (без z-fighting!)
   const deckSlabs = [
     [-9.0, 9.0, -12.0, -8.5 - poolWallT],
     [-9.0, 9.0,   8.5 + poolWallT, 12.0],
@@ -45,7 +43,7 @@ export function buildWhiteHall(ctx) {
     [-2.0 + poolWallT, 2.0 - poolWallT, -8.5 - poolWallT, -2.9 + poolWallT],
     [ 7.6 + poolWallT, 9.0, -8.5 - poolWallT, -2.9 + poolWallT],
     [-9.0, 9.0, -2.9 + poolWallT, -0.9 - canalWallT],
-    [-1.4, 1.4, -0.9 - canalWallT,  0.9 + canalWallT], // мостик вдоль Z
+    [-1.4, 1.4, -0.9 - canalWallT,  0.9 + canalWallT],
     [-9.0, 9.0,  0.9 + canalWallT,  2.9 - poolWallT],
     [-9.0, -7.6 - poolWallT,  2.9 - poolWallT,  8.5 + poolWallT],
     [-2.0 + poolWallT, 2.0 - poolWallT,  2.9 - poolWallT,  8.5 + poolWallT],
@@ -57,7 +55,6 @@ export function buildWhiteHall(ctx) {
     ctx.registerWetFloor(x0, x1, z0, z1, 0.0);
   });
 
-  // Узкий канал
   ctx.addBox('aquaMosaic', w - 0.02, 0.20, 1.80, 0, canalFloorY - 0.10, 0, true);
   const segW = hw - bridgeHalfW;
   for (const sx of [-1, 1]) {
@@ -68,13 +65,11 @@ export function buildWhiteHall(ctx) {
   }
   ctx.registerWater(-hw + 0.02, hw - 0.02, -0.9, 0.9, waterY, canalFloorY, 0x88e6e8, 0x16808d);
 
-  // Бортики и перила мостика строго по бокам (входы открыты вдоль Z!)
   for (const sx of [-1.33, 1.33]) {
     ctx.addBox('floorWalkway', 0.14, 0.08, 1.92, sx, 0.04, 0);
     addHandrail(ctx, sx, -0.82, sx, 0.82, 0.0, 0.90, 2);
   }
 
-  // 4 квадратных бирюзовых бассейна с глянцевыми круглыми колоннами
   const pools = [
     { cx: -4.8, cz: -5.7 }, { cx: 4.8, cz: -5.7 },
     { cx: -4.8, cz:  5.7 }, { cx: 4.8, cz:  5.7 },
@@ -96,7 +91,6 @@ export function buildWhiteHall(ctx) {
     ctx.addBox('aquaMosaic', poolWallT, wH, pd, px0 - poolWallT * 0.5, wCY, p.cz, true);
     ctx.addBox('aquaMosaic', poolWallT, wH, pd, px1 + poolWallT * 0.5, wCY, p.cz, true);
 
-    // Нависающий бортик
     const over = 0.03;
     const copW = poolWallT + over;
     ctx.addBox('floorWalkway', pw + poolWallT * 2, 0.04, copW, p.cx, 0.002, pz0 - (poolWallT - over) * 0.5, true);
@@ -112,7 +106,6 @@ export function buildWhiteHall(ctx) {
     const ladderDirZ = p.cz < 0 ? 1 : -1;
     addPoolLadder(ctx, p.cx + dirToCenter * 1.1, 0.0, p.cz + ladderDirZ * (pd * 0.5 - 0.14), poolFloorY, -ladderDirZ);
 
-    // Глянцевая колонна
     const colG = new THREE.CylinderGeometry(0.58, 0.58, h - poolFloorY, 28, 6);
     colG.translate(p.cx, poolFloorY + (h - poolFloorY) * 0.5, p.cz);
     ctx.addGeo('columnGlossy', colG);
@@ -162,7 +155,6 @@ export function buildSwimmerGallery(ctx) {
   });
   buildSolidCeiling(ctx, 'oliveSquare');
 
-  // Кессонные балки и параллельные трубы под потолком
   for (let bx = -hw + 2.8; bx <= hw - 2.8; bx += 2.8) {
     ctx.addBox('oliveSquare', 0.34, 0.34, l - 0.2, bx, h - 0.17, 0);
   }
@@ -170,14 +162,12 @@ export function buildSwimmerGallery(ctx) {
     addOverheadPipe(ctx, -hw + 0.3, pz, hw - 0.3, pz, h - 0.58, 0.05);
   }
 
-  // Поручни вдоль бассейна и на сухой дорожке
   addHandrail(ctx, -hw + 2.2, -1.5, hw - 2.2, -1.5, 0.0, 0.88, 5);
   addHandrail(ctx, -3.2, 1.8, -0.4, 1.8, 0.0, 0.86, 3);
   addHandrail(ctx, 1.4, 1.8, 4.2, 1.8, 0.0, 0.86, 3);
   buildPoolStepsX(ctx, 'aquaMosaic', -hw + 2.2, 1, -hl + 3.4, 1.5, 0.0, -1.0, 3, 0.42);
   addPoolLadder(ctx, 0.0, 0.0, -hl + 1.95, -1.0, -1);
 
-  // Кресло, огромный круглый знак пловца и круглые светящиеся окна-иллюминаторы
   addLoungeArmchair(ctx, -4.4, 0.0, 4.4, Math.PI * 0.22);
   addWallPlaque(ctx, 'signSwimmer', 0.0, 2.55, -hl + 0.05, 2.1, 2.1, 'S', true);
 
@@ -210,15 +200,14 @@ export function buildCommunityPool(ctx) {
   buildPoolStepsX(ctx, 'emeraldBrick', -3.8, 1, 2.5, 1.8, 0.0, -1.35, 4, 0.40);
   addPoolLadder(ctx, 2.2, 0.0, -4.65, -1.35, -1);
 
-  // Предметы городского бассейна
   addBench(ctx, -hw + 0.55, 0.0, -2.5, Math.PI / 2, 2.0);
   addBench(ctx, -hw + 0.55, 0.0,  2.5, Math.PI / 2, 2.0);
-  addLockers(ctx, hw - 0.35, 0.0, -5.2, -Math.PI / 2, 4);
+  // Шкафчики сдвинуты к центру стены (не перекрывают восточную дверь на z=-6.0)
+  addLockers(ctx, hw - 0.35, 0.0, -2.0, -Math.PI / 2, 4);
   addBlueChairs(ctx, hw - 0.55, 0.0, 3.2, 'W', 3);
   addWallPlaque(ctx, 'clockFace', 0.0, 3.35, hl - 0.04, 1.1, 1.1, 'N', true);
   addWallPlaque(ctx, 'signNoRunning', -2.8, 2.0, hl - 0.04, 0.65, 0.65, 'N', false);
 
-  // Высокие светлые прямоугольные окна слева
   for (const wz of [-4.2, 1.8]) {
     const win = new THREE.PlaneGeometry(2.6, 1.05);
     win.rotateY(Math.PI / 2);
@@ -249,7 +238,6 @@ export function buildLapPool(ctx) {
     { x: -1.8, z:  4.2, r: 1.05 }, { x: 1.8, z:  4.2, r: 1.05 },
   ], 'lightCool', false);
 
-  // 3 стартовые тумбы, вышка, синие стулья, часы, лестница и угловые ступени
   for (const bx of [-1.8, 0.0, 1.8]) {
     addStartingBlock(ctx, bx, 0.0, hl - 2.05);
   }
@@ -295,7 +283,6 @@ export function buildNightBlueHall(ctx) {
   addPoolLadder(ctx, -2.5, 0.0, -6.05, -1.55, -1);
   addPoolLadder(ctx,  2.5, 0.0,  6.05, -1.55,  1);
 
-  // Трубчатые потолочные светильники
   const tubes = [
     [-4.2, -5.0], [4.2, -5.0],
     [ 0.0,  0.0],
@@ -325,7 +312,6 @@ export function buildPinkPavilion(ctx) {
   addPoolLadder(ctx, 2.0, 0.0, -4.65, -1.35, -1);
   addLounger(ctx, -hw + 1.1, 0.0, -2.2, Math.PI / 2);
 
-  // Минималистичная неоновая волна на дальней стене
   const wavePts = [];
   for (let i = 0; i <= 20; i++) {
     const t = i / 20;
@@ -335,7 +321,6 @@ export function buildPinkPavilion(ctx) {
   const neonGeo = new THREE.TubeGeometry(curve, 32, 0.045, 8, false);
   ctx.addEmissive(neonGeo, 'neonPink');
 
-  // Скруглённые розовые потолочные панели
   const lamps = [
     [-2.8, -3.5], [2.8, -3.5],
     [-2.8,  3.5], [2.8,  3.5],
