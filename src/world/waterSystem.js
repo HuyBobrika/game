@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FULLSCREEN_VERT, RIPPLE_SIM_FRAG } from '../render/shaders/rippleShader.js';
 import {
   WATER_VERT,
@@ -7,20 +6,21 @@ import {
   FLOOR_REFL_VERT,
   FLOOR_REFL_FRAG,
 } from '../render/shaders/waterShader.js';
-import { DECK_SLABS, HALL } from '../config.js';
 
 const RIPPLE_WORLD_SIZE = 10.0;
 
 export class WaterSystem {
-  constructor(renderer, scene, camera, materials, preset, renderW, renderH) {
+  constructor(renderer, scene, camera, materials, world, preset, renderW, renderH) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
     this.materials = materials;
+    this.world = world;
     this.preset = preset;
 
-    this.waterY = HALL.waterY;
     this.time = 0;
+    this.activeWaterY = -0.14;
+    this.activeFloorY = 0.0;
 
     this.reflCamera = new THREE.PerspectiveCamera();
     this.waterTexMatrix = new THREE.Matrix4();
@@ -32,7 +32,7 @@ export class WaterSystem {
       0.0, 0.0, 0.0, 1.0
     );
 
-    this.waterClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.waterY + 0.01);
+    this.waterClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.14);
     this.floorClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.005);
 
     this.rippleCenter = new THREE.Vector2(0, 0);
@@ -63,11 +63,13 @@ export class WaterSystem {
 
     this.rippleTargets = [null, null];
     this.rippleReadIdx = 0;
-
     this.rippleType = renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
+    this.waterMeshes = [];     // [{ mesh, mat, roomId, waterY, cx, cz }]
+    this.floorReflMeshes = []; // [{ mesh, roomId, y }]
+
     this.initTargets(preset, renderW, renderH);
-    this.createMeshes();
+    this.createRoomWaterMeshes();
   }
 
   initTargets(preset, renderW, renderH) {
@@ -87,25 +89,21 @@ export class WaterSystem {
     this.refractionTarget.depthTexture = new THREE.DepthTexture(rw, rh);
     this.refractionTarget.depthTexture.type = THREE.UnsignedIntType;
 
-    this.waterReflTarget = null;
-    if (preset.waterReflection) {
-      const s = preset.waterReflectionSize;
-      this.waterReflTarget = new THREE.WebGLRenderTarget(s, s, {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        type: THREE.HalfFloatType,
-      });
-    }
+    this.waterReflTarget = preset.waterReflection
+      ? new THREE.WebGLRenderTarget(preset.waterReflectionSize, preset.waterReflectionSize, {
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          type: THREE.HalfFloatType,
+        })
+      : null;
 
-    this.floorReflTarget = null;
-    if (preset.floorReflection) {
-      const s = preset.floorReflectionSize;
-      this.floorReflTarget = new THREE.WebGLRenderTarget(s, s, {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        type: THREE.HalfFloatType,
-      });
-    }
+    this.floorReflTarget = preset.floorReflection
+      ? new THREE.WebGLRenderTarget(preset.floorReflectionSize, preset.floorReflectionSize, {
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          type: THREE.HalfFloatType,
+        })
+      : null;
 
     const rSize = preset.rippleSize;
     for (let i = 0; i < 2; i++) {
@@ -119,69 +117,22 @@ export class WaterSystem {
     }
     this.simMat.uniforms.uTexel.value.set(1 / rSize, 1 / rSize);
 
-    if (this.waterMat) {
-      this.waterMat.uniforms.uRefractionTex.value = this.refractionTarget.texture;
-      this.waterMat.uniforms.uDepthTex.value = this.refractionTarget.depthTexture;
-      this.waterMat.uniforms.uReflectionTex.value = this.waterReflTarget ? this.waterReflTarget.texture : this.refractionTarget.texture;
-      this.waterMat.uniforms.uHasReflection.value = this.waterReflTarget ? 1.0 : 0.0;
-      this.waterMat.uniforms.uRippleTexel.value = 1 / rSize;
+    for (const wm of this.waterMeshes) {
+      wm.mat.uniforms.uRefractionTex.value = this.refractionTarget.texture;
+      wm.mat.uniforms.uDepthTex.value = this.refractionTarget.depthTexture;
+      wm.mat.uniforms.uReflectionTex.value = this.waterReflTarget ? this.waterReflTarget.texture : this.refractionTarget.texture;
+      wm.mat.uniforms.uHasReflection.value = this.waterReflTarget ? 1.0 : 0.0;
+      wm.mat.uniforms.uRippleTexel.value = 1 / rSize;
     }
 
-    if (this.floorReflMesh) {
-      this.floorReflMesh.visible = !!this.floorReflTarget;
-      if (this.floorReflTarget) {
-        this.floorReflMat.uniforms.uReflectionTex.value = this.floorReflTarget.texture;
-      }
+    if (this.floorReflMat) {
+      this.floorReflMat.uniforms.uReflectionTex.value = this.floorReflTarget
+        ? this.floorReflTarget.texture
+        : this.refractionTarget.texture;
     }
   }
 
-  createMeshes() {
-    this.waterMat = new THREE.ShaderMaterial({
-      vertexShader: WATER_VERT,
-      fragmentShader: WATER_FRAG,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uTextureMatrix: { value: this.waterTexMatrix },
-        uRefractionTex: { value: this.refractionTarget.texture },
-        uDepthTex: { value: this.refractionTarget.depthTexture },
-        uReflectionTex: { value: this.waterReflTarget ? this.waterReflTarget.texture : this.refractionTarget.texture },
-        uRippleTex: { value: this.rippleTargets[0].texture },
-        uRippleCenter: { value: this.rippleCenter },
-        uRippleWorldSize: { value: RIPPLE_WORLD_SIZE },
-        uRippleTexel: { value: 1 / this.preset.rippleSize },
-        uHasReflection: { value: this.waterReflTarget ? 1.0 : 0.0 },
-        uTime: { value: 0 },
-        uNear: { value: this.camera.near },
-        uFar: { value: this.camera.far },
-        uShallowColor: { value: new THREE.Color(0x88e6e8) },
-        uDeepColor: { value: new THREE.Color(0x16808d) },
-        uFogColor: { value: new THREE.Color(0xd7ecef) },
-        uFogDensity: { value: 0.017 },
-        uLightPos0: { value: new THREE.Vector3(-4.8, 6.2, -5.7) },
-        uLightPos1: { value: new THREE.Vector3( 4.8, 6.2, -5.7) },
-        uLightPos2: { value: new THREE.Vector3(-4.8, 6.2,  5.7) },
-        uLightPos3: { value: new THREE.Vector3( 4.8, 6.2,  5.7) },
-        uLightPos4: { value: new THREE.Vector3( 0.0, 6.4,  0.0) },
-      },
-    });
-
-    const waterGeo = new THREE.PlaneGeometry(HALL.width - 0.04, HALL.length - 0.04, 1, 1);
-    waterGeo.rotateX(-Math.PI / 2);
-    this.waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
-    this.waterMesh.position.y = this.waterY;
-    this.waterMesh.renderOrder = 2;
-    this.scene.add(this.waterMesh);
-
-    // Оверлей отражения луж строится СТРОГО по 11 плитам дорожек (не перекрывает бассейны)
-    const slabGeos = DECK_SLABS.map(([x0, x1, z0, z1]) => {
-      const p = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
-      p.rotateX(-Math.PI / 2);
-      p.translate((x0 + x1) * 0.5, 0.005, (z0 + z1) * 0.5);
-      return p.toNonIndexed();
-    });
-    const floorReflGeo = mergeGeometries(slabGeos, false);
-    for (const g of slabGeos) g.dispose();
-
+  createRoomWaterMeshes() {
     this.floorReflMat = new THREE.ShaderMaterial({
       vertexShader: FLOOR_REFL_VERT,
       fragmentShader: FLOOR_REFL_FRAG,
@@ -196,10 +147,70 @@ export class WaterSystem {
         uPuddleMask: { value: this.materials.puddleMask },
       },
     });
-    this.floorReflMesh = new THREE.Mesh(floorReflGeo, this.floorReflMat);
-    this.floorReflMesh.visible = !!this.floorReflTarget;
-    this.floorReflMesh.renderOrder = 1;
-    this.scene.add(this.floorReflMesh);
+
+    for (const [roomId, entry] of this.world.roomEntries) {
+      const def = entry.def;
+      const fogColor = new THREE.Color(def.light?.fogColor ?? 0xd7ecef);
+      const fogDensity = def.light?.fogDensity ?? 0.017;
+
+      // Позиции условных бликов над комнатой
+      const lx0 = new THREE.Vector3(def.cx - def.w * 0.25, def.cy + def.h, def.cz - def.l * 0.25);
+      const lx1 = new THREE.Vector3(def.cx + def.w * 0.25, def.cy + def.h, def.cz - def.l * 0.25);
+      const lx2 = new THREE.Vector3(def.cx - def.w * 0.25, def.cy + def.h, def.cz + def.l * 0.25);
+      const lx3 = new THREE.Vector3(def.cx + def.w * 0.25, def.cy + def.h, def.cz + def.l * 0.25);
+      const lx4 = new THREE.Vector3(def.cx, def.cy + def.h, def.cz);
+
+      for (const wa of entry.waterAreas) {
+        const mat = new THREE.ShaderMaterial({
+          vertexShader: WATER_VERT,
+          fragmentShader: WATER_FRAG,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uTextureMatrix: { value: this.waterTexMatrix },
+            uRefractionTex: { value: this.refractionTarget.texture },
+            uDepthTex: { value: this.refractionTarget.depthTexture },
+            uReflectionTex: { value: this.waterReflTarget ? this.waterReflTarget.texture : this.refractionTarget.texture },
+            uRippleTex: { value: this.rippleTargets[0].texture },
+            uRippleCenter: { value: this.rippleCenter },
+            uRippleWorldSize: { value: RIPPLE_WORLD_SIZE },
+            uRippleTexel: { value: 1 / this.preset.rippleSize },
+            uHasReflection: { value: this.waterReflTarget ? 1.0 : 0.0 },
+            uTime: { value: 0 },
+            uNear: { value: this.camera.near },
+            uFar: { value: this.camera.far },
+            uShallowColor: { value: new THREE.Color(wa.shallowColor) },
+            uDeepColor: { value: new THREE.Color(wa.deepColor) },
+            uFogColor: { value: fogColor.clone() },
+            uFogDensity: { value: fogDensity },
+            uLightPos0: { value: lx0 },
+            uLightPos1: { value: lx1 },
+            uLightPos2: { value: lx2 },
+            uLightPos3: { value: lx3 },
+            uLightPos4: { value: lx4 },
+          },
+        });
+
+        const g = new THREE.PlaneGeometry(wa.x1 - wa.x0, wa.z1 - wa.z0, 1, 1);
+        g.rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(g, mat);
+        const cx = (wa.x0 + wa.x1) * 0.5;
+        const cz = (wa.z0 + wa.z1) * 0.5;
+        mesh.position.set(cx, wa.waterY, cz);
+        mesh.renderOrder = 2;
+        this.scene.add(mesh);
+        this.waterMeshes.push({ mesh, mat, roomId, waterY: wa.waterY, cx, cz });
+      }
+
+      for (const s of entry.wetFloorSlabs) {
+        const g = new THREE.PlaneGeometry(s.x1 - s.x0, s.z1 - s.z0, 1, 1);
+        g.rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(g, this.floorReflMat);
+        mesh.position.set((s.x0 + s.x1) * 0.5, s.y + 0.005, (s.z0 + s.z1) * 0.5);
+        mesh.renderOrder = 1;
+        this.scene.add(mesh);
+        this.floorReflMeshes.push({ mesh, roomId, y: s.y });
+      }
+    }
   }
 
   addRipple(worldX, worldZ, strength = 0.24, radiusMeters = 0.42) {
@@ -237,8 +248,8 @@ export class WaterSystem {
     this.renderer.setRenderTarget(prevTarget);
 
     this.rippleReadIdx = 1 - this.rippleReadIdx;
-    this.waterMat.uniforms.uRippleTex.value = writeRT.texture;
     this.pendingDropStrength = 0;
+    return writeRT.texture;
   }
 
   renderPlanar(planeY, clipPlane, targetRT, texMatrix) {
@@ -278,36 +289,83 @@ export class WaterSystem {
 
   updateAndRenderPrepasses(dt, playerPos) {
     this.time += dt;
-    this.waterMat.uniforms.uTime.value = this.time;
-    this.waterMat.uniforms.uNear.value = this.camera.near;
-    this.waterMat.uniforms.uFar.value = this.camera.far;
+    const vis = this.world.visibleRoomIds;
 
-    this.stepRipples(dt, playerPos);
+    // 1. Обновляем видимость воды и ищем ближайший уровень воды для отражений
+    let anyVisibleWater = false;
+    let nearestDist = Infinity;
+    let nearestWaterY = this.activeWaterY;
+
+    for (const wm of this.waterMeshes) {
+      const show = vis.has(wm.roomId);
+      wm.mesh.visible = show;
+      if (show) {
+        anyVisibleWater = true;
+        const d = Math.hypot(wm.cx - playerPos.x, wm.cz - playerPos.z) + Math.abs(wm.waterY - playerPos.y) * 2.5;
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestWaterY = wm.waterY;
+        }
+      }
+    }
+    this.activeWaterY = nearestWaterY;
+    this.waterClipPlane.constant = -nearestWaterY + 0.01;
+
+    // Видимость отражающих луж пола (только на High и для текущей комнаты!)
+    const curRoom = this.world.getRoomDef(this.world.currentRoomId);
+    this.activeFloorY = curRoom ? curRoom.cy : 0;
+    this.floorClipPlane.constant = -this.activeFloorY - 0.005;
+
+    let anyVisibleFloorRefl = false;
+    for (const fm of this.floorReflMeshes) {
+      const show = !!this.floorReflTarget && fm.roomId === this.world.currentRoomId && Math.abs(fm.y - this.activeFloorY) < 0.05;
+      fm.mesh.visible = show;
+      if (show) anyVisibleFloorRefl = true;
+    }
 
     const prevTarget = this.renderer.getRenderTarget();
-    const wasWaterVis = this.waterMesh.visible;
-    const wasFloorReflVis = this.floorReflMesh.visible;
 
-    this.waterMesh.visible = false;
-    this.floorReflMesh.visible = false;
+    // Прячем воду и отражения пола на время предпроходов
+    for (const wm of this.waterMeshes) wm.mesh.visible = false;
+    for (const fm of this.floorReflMeshes) fm.mesh.visible = false;
 
-    this.renderer.setRenderTarget(this.refractionTarget);
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
+    if (anyVisibleWater) {
+      const rippleTex = this.stepRipples(dt, playerPos);
 
-    if (this.waterReflTarget && this.camera.position.y > this.waterY + 0.02) {
-      this.renderPlanar(this.waterY, this.waterClipPlane, this.waterReflTarget, this.waterTexMatrix);
-      this.waterMat.uniforms.uHasReflection.value = 1.0;
-    } else {
-      this.waterMat.uniforms.uHasReflection.value = 0.0;
+      // Рефракция + глубина
+      this.renderer.setRenderTarget(this.refractionTarget);
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+
+      // Планарное отражение ближайшего уровня воды
+      let hasRefl = false;
+      if (this.waterReflTarget && this.camera.position.y > nearestWaterY + 0.02) {
+        this.renderPlanar(nearestWaterY, this.waterClipPlane, this.waterReflTarget, this.waterTexMatrix);
+        hasRefl = true;
+      }
+
+      for (const wm of this.waterMeshes) {
+        if (!vis.has(wm.roomId)) continue;
+        wm.mesh.visible = true;
+        wm.mat.uniforms.uTime.value = this.time;
+        wm.mat.uniforms.uNear.value = this.camera.near;
+        wm.mat.uniforms.uFar.value = this.camera.far;
+        wm.mat.uniforms.uRippleTex.value = rippleTex;
+        // Отражение применяем только к воде на том же этаже, что и плоскость отражения
+        const samePlane = hasRefl && Math.abs(wm.waterY - nearestWaterY) < 0.08;
+        wm.mat.uniforms.uHasReflection.value = samePlane ? 1.0 : 0.0;
+      }
     }
 
-    if (this.floorReflTarget && this.camera.position.y > 0.05) {
-      this.renderPlanar(0.0, this.floorClipPlane, this.floorReflTarget, this.floorTexMatrix);
+    if (anyVisibleFloorRefl && this.floorReflTarget && this.camera.position.y > this.activeFloorY + 0.05) {
+      this.renderPlanar(this.activeFloorY, this.floorClipPlane, this.floorReflTarget, this.floorTexMatrix);
+      for (const fm of this.floorReflMeshes) {
+        if (fm.roomId === this.world.currentRoomId && Math.abs(fm.y - this.activeFloorY) < 0.05) {
+          fm.mesh.visible = true;
+        }
+      }
     }
 
-    this.waterMesh.visible = wasWaterVis;
-    this.floorReflMesh.visible = wasFloorReflVis;
     this.renderer.setRenderTarget(prevTarget);
   }
 
@@ -327,9 +385,15 @@ export class WaterSystem {
 
   dispose() {
     this.disposeTargets();
-    this.waterMesh?.geometry.dispose();
-    this.waterMat?.dispose();
-    this.floorReflMesh?.geometry.dispose();
+    for (const wm of this.waterMeshes) {
+      wm.mesh.geometry.dispose();
+      wm.mat.dispose();
+    }
+    this.waterMeshes = [];
+    for (const fm of this.floorReflMeshes) {
+      fm.mesh.geometry.dispose();
+    }
+    this.floorReflMeshes = [];
     this.floorReflMat?.dispose();
     this.simGeo?.dispose();
     this.simMat?.dispose();
