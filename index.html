@@ -60,7 +60,7 @@
           if (loading && !loading.hidden && txt && !earlyErrors.length) {
             txt.textContent = 'Долгая загрузка библиотек с CDN… Проверьте интернет или обновите страницу.';
           }
-        }, 10000);
+        }, 12000);
       });
     })();
   </script>
@@ -83,14 +83,12 @@
       <canvas id="game-canvas" aria-label="Still Basin 3D canvas"></canvas>
       <div id="underwater-tint" aria-hidden="true"></div>
 
-      <!-- Джойстик слева (всегда доступен при скрытом UI) -->
       <div id="joystick-zone" class="touch-only" aria-label="Виртуальный джойстик">
         <div id="joystick-base">
           <div id="joystick-knob"></div>
         </div>
       </div>
 
-      <!-- Кнопка возврата интерфейса -->
       <button id="btn-show-ui" class="hud-btn hud-icon-btn" title="Показать интерфейс (H)" aria-label="Показать интерфейс" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
@@ -98,7 +96,6 @@
         </svg>
       </button>
 
-      <!-- Основной HUD -->
       <div id="hud">
         <div class="hud-top-right">
           <button id="btn-hide-ui" class="hud-btn hud-icon-btn" title="Скрыть интерфейс (H)" aria-label="Скрыть интерфейс">
@@ -158,10 +155,17 @@
           <span>Esc — пауза</span>
         </div>
 
-        <div id="hud-stats" hidden></div>
+        <!-- Панель отладки (?debug=1) -->
+        <div id="debug-panel" hidden>
+          <pre id="debug-stats"></pre>
+          <div class="debug-controls">
+            <select id="debug-room-select" aria-label="Выбор комнаты"></select>
+            <button id="debug-tp-btn" type="button">ТП</button>
+            <button id="debug-noclip-btn" type="button">Полёт: ВЫКЛ</button>
+          </div>
+        </div>
       </div>
 
-      <!-- Экран загрузки -->
       <div id="loading-screen" class="overlay-screen">
         <div class="overlay-card">
           <div class="title-main">ТИХАЯ ЧАША</div>
@@ -171,20 +175,18 @@
         </div>
       </div>
 
-      <!-- Стартовый экран -->
       <div id="start-screen" class="overlay-screen" hidden>
         <div class="overlay-card">
           <div class="title-main">ТИХАЯ ЧАША</div>
-          <div class="title-sub">STILL BASIN · ЗАЛ 001</div>
+          <div class="title-sub">STILL BASIN · 15 КОМНАТ</div>
           <button id="btn-start" class="primary-btn">Нажмите, чтобы начать</button>
-          <div class="overlay-note">На телефоне удобнее в горизонтальном положении. Полный экран доступен в углу.</div>
+          <div class="overlay-note">Все 4 выхода Белого зала открыты. На севере — низкий лаз под присед.</div>
         </div>
       </div>
 
-      <!-- Базовая пауза (полное меню настроек будет на Этапе 7) -->
       <div id="pause-screen" class="overlay-screen" hidden>
         <div class="overlay-card pause-card">
-          <div class="title-sub">ПАУЗА · ЭТАП 2</div>
+          <div class="title-sub">ПАУЗА · ЭТАП 4</div>
           <div class="pause-row">
             <label for="sel-quality">Качество</label>
             <select id="sel-quality">
@@ -210,16 +212,14 @@
             <input id="chk-bob" type="checkbox" checked />
           </div>
           <button id="btn-resume" class="primary-btn">Продолжить</button>
-          <div class="overlay-note">Расширенное меню эффектов, FOV и звука появится на Этапах 6–7.</div>
+          <div class="overlay-note">Полное меню эффектов, FOV и звука появится на Этапах 6–7.</div>
         </div>
       </div>
 
-      <!-- Подсказка повернуть телефон -->
       <div id="rotate-hint" aria-hidden="true">
         <div>Поверните телефон горизонтально для лучшего обзора</div>
       </div>
 
-      <!-- Экран ошибок (виден и на телефоне без консоли) -->
       <div id="error-overlay" hidden>
         <div class="error-box">
           <div class="error-title">Ошибка игры</div>
