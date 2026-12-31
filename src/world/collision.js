@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { HALL, PLAYER } from '../config.js';
+import { PLAYER } from '../config.js';
 
 export class WorldCollider {
-  constructor(colliderGeometries) {
+  constructor(colliderGeometries, world) {
+    this.world = world;
     this.merged = mergeGeometries(colliderGeometries, false);
     for (const g of colliderGeometries) g.dispose();
     if (!this.merged) {
@@ -21,11 +22,6 @@ export class WorldCollider {
     this._ray = new THREE.Ray();
   }
 
-  /**
-   * Выталкивание капсулы строго по XZ и ТОЛЬКО от препятствий выше stepHeight.
-   * Ключевой момент: this._seg обновляется СРАЗУ после каждого сдвига внутри shapecast,
-   * чтобы соседние треугольники стены/колонны/перил не складывали выталкивание друг с другом.
-   */
   _resolveWalls(pos, velocity, height, radius, stepHeight) {
     const r = radius;
     const minWallY = pos.y + stepHeight;
@@ -69,20 +65,18 @@ export class WorldCollider {
             nx /= hLen;
             nz /= hLen;
 
-            // Игнорируем обратные грани (чтобы тонкие перила/лестницы не толкали внутрь себя)
             if (nx * triN.x + nz * triN.z < -0.05) return false;
 
             const push = r - dist;
             pos.x += nx * push;
             pos.z += nz * push;
 
-            // СРАЗУ синхронизируем отрезок капсулы — иначе соседние треугольники удвоят толчок!
+            // Синхронизируем отрезок сразу, чтобы соседние треугольники не складывали толчок
             this._seg.start.x = pos.x;
             this._seg.start.z = pos.z;
             this._seg.end.x = pos.x;
             this._seg.end.z = pos.z;
 
-            // Гасим только скорость внутрь стены (гладкое скольжение)
             const vn = velocity.x * nx + velocity.z * nz;
             if (vn < 0) {
               velocity.x -= nx * vn;
@@ -112,7 +106,7 @@ export class WorldCollider {
       this._ray.origin.set(x + ox, fromY, z + oz);
       this._ray.direction.set(0, -1, 0);
       const hit = this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, maxDrop);
-      if (hit && hit.face && hit.face.normal.y > 0.65) {
+      if (hit && hit.face && hit.face.normal.y > 0.60) {
         if (hit.point.y > bestY) bestY = hit.point.y;
       }
     }
@@ -127,10 +121,10 @@ export class WorldCollider {
     footPos.y += velocity.y * dt;
 
     const probeFrom = footPos.y + stepHeight + 0.10;
-    const snapDown = this.grounded ? stepHeight + 0.12 : 0.10;
+    const snapDown = this.grounded ? stepHeight + 0.14 : 0.10;
     const groundY = this._findGroundY(footPos.x, footPos.z, probeFrom, stepHeight + 0.10 + snapDown);
 
-    if (groundY > -Infinity && groundY <= footPos.y + stepHeight + 0.02) {
+    if (groundY > -Infinity && groundY <= footPos.y + stepHeight + 0.03) {
       if (footPos.y <= groundY + snapDown) {
         footPos.y = groundY;
         if (velocity.y < 0) velocity.y = 0;
@@ -142,6 +136,7 @@ export class WorldCollider {
       this.grounded = false;
     }
 
+    // Потолок и низкие перемычки («гильотина» R012)
     this._ray.origin.set(footPos.x, footPos.y + height * 0.5, footPos.z);
     this._ray.direction.set(0, 1, 0);
     const topHit = this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, height * 0.5 + 0.05);
@@ -153,25 +148,11 @@ export class WorldCollider {
       }
     }
 
-    const maxX = HALL.width * 0.5 - radius - 0.01;
-    const maxZ = HALL.length * 0.5 - radius - 0.01;
-    if (footPos.x < -maxX) {
-      footPos.x = -maxX;
-      if (velocity.x < 0) velocity.x = 0;
-    } else if (footPos.x > maxX) {
-      footPos.x = maxX;
-      if (velocity.x > 0) velocity.x = 0;
-    }
-    if (footPos.z < -maxZ) {
-      footPos.z = -maxZ;
-      if (velocity.z < 0) velocity.z = 0;
-    } else if (footPos.z > maxZ) {
-      footPos.z = maxZ;
-      if (velocity.z > 0) velocity.z = 0;
-    }
-    if (footPos.y < -2.0) {
-      footPos.y = HALL.poolFloorY;
-      velocity.y = 0;
+    // Страховочный возврат при провале ниже карты
+    if (footPos.y < -12.0) {
+      const tp = this.world.getTeleportPoint(this.world.currentRoomId) || { x: 0, y: 0, z: 9.8 };
+      footPos.set(tp.x, tp.y, tp.z);
+      velocity.set(0, 0, 0);
       this.grounded = true;
     }
 
@@ -179,27 +160,22 @@ export class WorldCollider {
   }
 
   canStand(footPos, radius = PLAYER.radius * 0.85) {
-    this._ray.origin.set(footPos.x, footPos.y + PLAYER.crouchHeight * 0.6, footPos.z);
+    this._ray.origin.set(footPos.x, footPos.y + PLAYER.crouchHeight * 0.55, footPos.z);
     this._ray.direction.set(0, 1, 0);
-    const dist = PLAYER.standHeight - PLAYER.crouchHeight * 0.6 + 0.08;
+    const dist = PLAYER.standHeight - PLAYER.crouchHeight * 0.55 + 0.06;
     if (this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, dist)) return false;
 
     const offsets = [[radius, 0], [-radius, 0], [0, radius], [0, -radius]];
     for (const [ox, oz] of offsets) {
-      this._ray.origin.set(footPos.x + ox, footPos.y + PLAYER.crouchHeight * 0.7, footPos.z + oz);
-      const d2 = PLAYER.standHeight - PLAYER.crouchHeight * 0.7 + 0.04;
+      this._ray.origin.set(footPos.x + ox, footPos.y + PLAYER.crouchHeight * 0.65, footPos.z + oz);
+      const d2 = PLAYER.standHeight - PLAYER.crouchHeight * 0.65 + 0.04;
       if (this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, d2)) return false;
     }
     return true;
   }
 
   getWaterDepth(x, z, footY) {
-    const insidePool = HALL.pools.some(
-      (p) => Math.abs(x - p.cx) <= p.w * 0.5 && Math.abs(z - p.cz) <= p.d * 0.5
-    );
-    const insideCanal = Math.abs(z) <= HALL.canalHalfWidth && Math.abs(x) > HALL.bridgeHalfWidth;
-    if (!insidePool && !insideCanal) return 0;
-    return Math.max(0, HALL.waterY - footY);
+    return this.world.getWaterInfoAt(x, z, footY).depth;
   }
 
   dispose() {
