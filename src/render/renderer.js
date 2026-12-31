@@ -20,18 +20,16 @@ export function createRenderer(canvas) {
 }
 
 /**
- * Рассчитывает размер внутреннего буфера под выбранное разрешение (480p/720p/1080p)
- * с учётом реального размера контейнера #stage и лимита DPR.
+ * Точное разрешение рендера по выбранному режиму (480p / 720p / 1080p)
+ * независимо от профиля качества графики.
  */
-export function computeRenderSize(stageEl, targetHeight, maxPixelRatio) {
+export function computeRenderSize(stageEl, targetHeight) {
   const rect = stageEl.getBoundingClientRect();
   const cssW = Math.max(320, Math.round(rect.width));
   const cssH = Math.max(180, Math.round(rect.height));
   const aspect = cssW / cssH;
 
-  // Ограничиваем максимальную высоту выбранным пресетом (480/720/1080)
-  const physicalH = Math.min(cssH * Math.min(window.devicePixelRatio || 1, maxPixelRatio), targetHeight);
-  const renderH = Math.max(240, Math.round(physicalH));
+  const renderH = Math.max(240, Math.round(targetHeight));
   const renderW = Math.max(320, Math.round(renderH * aspect));
 
   return { cssW, cssH, renderW, renderH, aspect };
