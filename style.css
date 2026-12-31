@@ -26,7 +26,6 @@ html, body {
   background: #040708;
 }
 
-/* Жёсткий кадр 16:9, вписанный в экран */
 #stage {
   position: relative;
   width: min(100vw, calc(100vh * 16 / 9));
@@ -55,11 +54,8 @@ html, body {
   z-index: 2;
 }
 
-#underwater-tint.active {
-  opacity: 1;
-}
+#underwater-tint.active { opacity: 1; }
 
-/* Полупрозрачные HUD-кнопки со стеклянным размытием */
 #hud {
   position: absolute;
   inset: 0;
@@ -88,9 +84,7 @@ html, body {
   touch-action: none;
 }
 
-.hud-btn:active {
-  transform: scale(0.94);
-}
+.hud-btn:active { transform: scale(0.94); }
 
 .hud-btn[aria-pressed="true"] {
   background: rgba(74, 198, 206, 0.36);
@@ -139,7 +133,6 @@ html, body {
   border-radius: 50%;
 }
 
-/* Виртуальный джойстик слева */
 #joystick-zone {
   position: absolute;
   left: clamp(8px, 2.4%, 26px);
@@ -194,20 +187,54 @@ html, body {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
 }
 
-#hud-stats {
+/* Панель отладки (?debug=1) */
+#debug-panel {
   position: absolute;
-  top: 10px;
-  left: 12px;
-  padding: 5px 9px;
-  border-radius: 8px;
-  background: rgba(6, 12, 14, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #b7f5ee;
-  pointer-events: none;
+  top: 8px;
+  left: 8px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(6, 12, 16, 0.62);
+  border: 1px solid rgba(160, 236, 240, 0.24);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  max-width: min(64%, 410px);
 }
 
-/* Показ touch-кнопок только на сенсорных устройствах */
+#debug-stats {
+  font: 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #b7f5ee;
+  white-space: pre-wrap;
+}
+
+.debug-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.debug-controls select,
+.debug-controls button {
+  font-size: 11px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(16, 30, 36, 0.85);
+  color: #e8f8fa;
+  cursor: pointer;
+}
+
+.debug-controls select { max-width: 190px; }
+
+.debug-controls button.active {
+  background: rgba(74, 198, 206, 0.48);
+  border-color: rgba(154, 244, 248, 0.85);
+}
+
 .touch-only { display: none !important; }
 .desktop-only { display: flex; }
 
@@ -216,7 +243,6 @@ html, body {
   .desktop-only { display: none !important; }
 }
 
-/* Экраны загрузки / старта / паузы */
 .overlay-screen {
   position: absolute;
   inset: 0;
@@ -230,10 +256,7 @@ html, body {
   -webkit-backdrop-filter: blur(12px);
 }
 
-.overlay-screen[hidden],
-[hidden] {
-  display: none !important;
-}
+.overlay-screen[hidden], [hidden] { display: none !important; }
 
 .overlay-card {
   width: min(90%, 420px);
@@ -289,13 +312,8 @@ html, body {
   transition: background 0.15s ease, transform 0.1s ease;
 }
 
-.primary-btn:hover {
-  background: rgba(74, 198, 206, 0.44);
-}
-
-.primary-btn:active {
-  transform: scale(0.96);
-}
+.primary-btn:hover { background: rgba(74, 198, 206, 0.44); }
+.primary-btn:active { transform: scale(0.96); }
 
 .overlay-note {
   font-size: 11px;
@@ -303,9 +321,7 @@ html, body {
   color: rgba(218, 236, 239, 0.7);
 }
 
-.pause-card {
-  gap: 10px;
-}
+.pause-card { gap: 10px; }
 
 .pause-row {
   display: flex;
@@ -332,7 +348,6 @@ html, body {
   accent-color: #5ec9d2;
 }
 
-/* Предупреждение о вертикальной ориентации на телефоне */
 #rotate-hint {
   display: none;
   position: absolute;
@@ -352,7 +367,6 @@ html, body {
   #rotate-hint { display: block; }
 }
 
-/* Экран ошибок */
 #error-overlay {
   position: absolute;
   inset: 0;
@@ -379,11 +393,7 @@ html, body {
   color: #ffe3e3;
 }
 
-.error-title {
-  font-weight: 700;
-  font-size: 14px;
-  color: #ff8e8e;
-}
+.error-title { font-weight: 700; font-size: 14px; color: #ff8e8e; }
 
 #error-log {
   overflow: auto;
@@ -398,11 +408,7 @@ html, body {
   -webkit-user-select: text;
 }
 
-.error-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
+.error-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
 .error-actions button {
   padding: 6px 14px;
