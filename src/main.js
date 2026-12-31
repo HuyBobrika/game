@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { installErrorHandlers, attachWebGLErrorHandlers, showError } from './core/errorOverlay.js';
 import { getSettings, updateSettings } from './core/settings.js';
-import { HALL, QUALITY_PRESETS } from './config.js';
+import { QUALITY_PRESETS } from './config.js';
 import { createRenderer, computeRenderSize } from './render/renderer.js';
 import { createMaterials } from './render/materials.js';
 import { PostPipeline } from './render/postprocess.js';
-import { buildReferenceRoom } from './world/referenceRoom.js';
+import { LightingRig } from './core/lighting.js';
+import { DebugPanel } from './core/debug.js';
+import { ROOMS_15 } from './world/data/rooms15.js';
+import { World } from './world/worldBuilder.js';
 import { WorldCollider } from './world/collision.js';
 import { WaterSystem } from './world/waterSystem.js';
 import { InputManager } from './player/input.js';
@@ -37,14 +40,11 @@ const setProgress = (pct, text) => {
 
 const yieldFrame = () => new Promise((r) => requestAnimationFrame(r));
 
-const params = new URLSearchParams(window.location.search);
-const showDebugStats = params.get('debug') === '1';
-
 async function bootstrap() {
   const settings = getSettings();
   let preset = QUALITY_PRESETS[settings.quality] || QUALITY_PRESETS.medium;
 
-  setProgress(12, 'Инициализация WebGL2…');
+  setProgress(10, 'Инициализация WebGL2…');
   await yieldFrame();
 
   const renderer = createRenderer(canvas);
@@ -57,29 +57,31 @@ async function bootstrap() {
 
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() || 4);
   const scene = new THREE.Scene();
-  const dryFogColor = new THREE.Color(0xd7ecef);
-  const wetFogColor = new THREE.Color(0x166d78);
-  const dryFogDensity = 0.017;
-  scene.background = dryFogColor.clone();
-  scene.fog = new THREE.FogExp2(dryFogColor, dryFogDensity);
 
   let sizeInfo = computeRenderSize(stageEl, settings.resolution);
   renderer.setPixelRatio(1);
   renderer.setSize(sizeInfo.renderW, sizeInfo.renderH, false);
 
-  const camera = new THREE.PerspectiveCamera(settings.fov, sizeInfo.aspect, 0.08, 90);
+  const camera = new THREE.PerspectiveCamera(settings.fov, sizeInfo.aspect, 0.08, 95);
 
-  setProgress(35, 'Генерация процедурной плитки…');
+  setProgress(28, 'Генерация 12 видов плитки и табличек…');
   await yieldFrame();
   const materials = createMaterials(maxAniso);
 
-  setProgress(60, 'Построение Белого зала 001…');
+  setProgress(54, 'Сборка 15 комнат и проверка карты…');
   await yieldFrame();
-  const room = buildReferenceRoom(materials, preset.shadowsEnabled, preset.shadowMapSize);
-  scene.add(room.group);
+  const world = new World(ROOMS_15, materials, preset.shadowsEnabled);
+  scene.add(world.group);
+
+  if (!world.validation.ok) {
+    showError('Проверка карты (validator.js)', world.validation.errors.join('\n'));
+  }
+
+  const startRoom = world.getRoomDef('R001');
+  const lighting = new LightingRig(scene, startRoom, preset.shadowsEnabled, preset.shadowMapSize);
   renderer.shadowMap.enabled = preset.shadowsEnabled;
 
-  // Запекаем лёгкое окружение (PMREM) для бликов глянцевых колонн и хрома
+  // Лёгкий PMREM для бликов глянцевых колонн, труб и хрома
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color(0xcce4e8);
@@ -87,40 +89,48 @@ async function bootstrap() {
     new THREE.PlaneGeometry(30, 30),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 2.15, 2.2), side: THREE.DoubleSide })
   );
-  envTop.rotation.x = Math.PI / 2;
-  envTop.position.y = 8;
-  envScene.add(envTop);
+  envTop.rotation.x = Math.PI / 2; envTop.position.y = 8; envScene.add(envTop);
   const envBottom = new THREE.Mesh(
     new THREE.PlaneGeometry(30, 30),
     new THREE.MeshBasicMaterial({ color: 0x1d7c86, side: THREE.DoubleSide })
   );
-  envBottom.rotation.x = -Math.PI / 2;
-  envBottom.position.y = -4;
-  envScene.add(envBottom);
+  envBottom.rotation.x = -Math.PI / 2; envBottom.position.y = -4; envScene.add(envBottom);
   const envRT = pmrem.fromScene(envScene, 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.9;
-  envTop.geometry.dispose();
-  envTop.material.dispose();
-  envBottom.geometry.dispose();
-  envBottom.material.dispose();
+  scene.environmentIntensity = 0.85;
+  envTop.geometry.dispose(); envTop.material.dispose();
+  envBottom.geometry.dispose(); envBottom.material.dispose();
   pmrem.dispose();
 
-  setProgress(78, 'Подготовка столкновений и воды…');
+  setProgress(76, 'Построение BVH-коллизий и воды…');
   await yieldFrame();
-  const collider = new WorldCollider(room.colliderGeometries);
-  const waterSystem = new WaterSystem(renderer, scene, camera, materials, preset, sizeInfo.renderW, sizeInfo.renderH);
+  const collider = new WorldCollider(world.allColliderGeos, world);
+  const waterSystem = new WaterSystem(renderer, scene, camera, materials, world, preset, sizeInfo.renderW, sizeInfo.renderH);
 
-  const cameraRig = new CameraRig(camera, HALL.spawn.yaw);
-  const controller = new PlayerController(scene, camera, collider, cameraRig, waterSystem, preset.shadowsEnabled);
+  const spawn = startRoom.spawn || { x: 0, y: 0, z: 9.8, yaw: 0 };
+  const cameraRig = new CameraRig(camera, spawn.yaw);
+  const controller = new PlayerController(scene, camera, collider, cameraRig, waterSystem, spawn, preset.shadowsEnabled);
 
-  setProgress(92, 'Сборка освещения и постобработки…');
+  setProgress(92, 'Сборка постобработки (N8AO + AgX + SMAA)…');
   await yieldFrame();
   const post = new PostPipeline(renderer, scene, camera, sizeInfo.renderW, sizeInfo.renderH, preset);
 
   let started = false;
   let paused = false;
   let touchSprint = false;
+  let activeRoomId = 'R001';
+
+  const debugPanel = new DebugPanel(world, {
+    onTeleport: (roomId) => {
+      const pt = world.getTeleportPoint(roomId);
+      if (!pt) return;
+      controller.teleportTo(pt);
+      activeRoomId = roomId;
+      world.updateVisibility(roomId, 2);
+      lighting.setTargetRoom(world.getRoomDef(roomId), true);
+    },
+    onToggleNoclip: () => controller.toggleNoclip(),
+  });
 
   const hud = new HudController({
     onPause: () => setPaused(true),
@@ -164,28 +174,15 @@ async function bootstrap() {
     renderer.setSize(sizeInfo.renderW, sizeInfo.renderH, false);
     renderer.shadowMap.enabled = preset.shadowsEnabled;
 
-    if (room.sunLight) {
-      room.sunLight.castShadow = preset.shadowsEnabled;
-      if (room.sunLight.shadow.mapSize.x !== preset.shadowMapSize) {
-        room.sunLight.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
-        if (room.sunLight.shadow.map) {
-          room.sunLight.shadow.map.dispose();
-          room.sunLight.shadow.map = null;
-        }
-      }
-    }
-
+    lighting.applyShadowPreset(preset.shadowsEnabled, preset.shadowMapSize);
     controller.setShadowsEnabled(preset.shadowsEnabled);
     camera.aspect = sizeInfo.aspect;
     camera.fov = s.fov;
     camera.updateProjectionMatrix();
 
     waterSystem.resize(preset, sizeInfo.renderW, sizeInfo.renderH);
-    if (rebuild) {
-      post.rebuild(preset, sizeInfo.renderW, sizeInfo.renderH);
-    } else {
-      post.setSize(sizeInfo.renderW, sizeInfo.renderH);
-    }
+    if (rebuild) post.rebuild(preset, sizeInfo.renderW, sizeInfo.renderH);
+    else post.setSize(sizeInfo.renderW, sizeInfo.renderH);
   }
 
   selQuality?.addEventListener('change', () => {
@@ -228,6 +225,7 @@ async function bootstrap() {
 
   btnResume?.addEventListener('click', () => setPaused(false));
 
+  // Первый кадр до старта
   controller.update(0.016, input, getSettings());
   waterSystem.updateAndRenderPrepasses(0.016, controller.footPos);
   post.render();
@@ -237,9 +235,6 @@ async function bootstrap() {
   startScreen.hidden = false;
 
   const timer = new THREE.Timer();
-  let fpsFrames = 0;
-  let fpsTime = 0;
-  let currentFps = 0;
 
   function frame(timestamp) {
     requestAnimationFrame(frame);
@@ -250,29 +245,32 @@ async function bootstrap() {
       controller.update(dt, input, getSettings());
     }
 
-    const underwater = camera.position.y < HALL.waterY;
+    // Определение текущей комнаты + куллинг соседей + плавная смена света
+    const detectedId = world.findRoomAt(controller.footPos, activeRoomId);
+    if (detectedId !== activeRoomId) {
+      activeRoomId = detectedId;
+      world.updateVisibility(activeRoomId, 2);
+      lighting.setTargetRoom(world.getRoomDef(activeRoomId), false);
+    }
+
+    const underwater = world.getWaterSurfaceAboveCamera(camera.position) !== null;
     hud.setUnderwater(underwater);
-    scene.fog.color.copy(underwater ? wetFogColor : dryFogColor);
-    scene.fog.density = underwater ? 0.34 : dryFogDensity;
-    scene.background.copy(scene.fog.color);
+    lighting.update(dt, underwater);
 
     waterSystem.updateAndRenderPrepasses(dt, controller.footPos);
     post.render();
 
-    if (showDebugStats) {
-      fpsFrames++;
-      fpsTime += dt;
-      if (fpsTime >= 0.4) {
-        currentFps = Math.round(fpsFrames / fpsTime);
-        fpsFrames = 0;
-        fpsTime = 0;
-        const p = controller.footPos;
-        hud.setStats(
-          `FPS ${currentFps} | ${getSettings().quality} ${sizeInfo.renderW}x${sizeInfo.renderH}\n` +
-          `XYZ ${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)} | вода ${controller.waterDepth.toFixed(2)}м`
-        );
-      }
-    }
+    const curDef = world.getRoomDef(activeRoomId);
+    debugPanel.tick(dt, {
+      quality: getSettings().quality,
+      renderW: sizeInfo.renderW,
+      renderH: sizeInfo.renderH,
+      roomId: activeRoomId,
+      roomName: curDef?.name || '',
+      floor: curDef?.floor ?? 0,
+      pos: controller.footPos,
+      waterDepth: controller.waterDepth,
+    });
   }
 
   requestAnimationFrame(frame);
