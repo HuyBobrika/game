@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FULLSCREEN_VERT, RIPPLE_SIM_FRAG } from '../render/shaders/rippleShader.js';
 import {
   WATER_VERT,
@@ -6,9 +7,9 @@ import {
   FLOOR_REFL_VERT,
   FLOOR_REFL_FRAG,
 } from '../render/shaders/waterShader.js';
-import { HALL } from '../config.js';
+import { DECK_SLABS, HALL } from '../config.js';
 
-const RIPPLE_WORLD_SIZE = 10.0; // окно GPU-волн 10×10 м вокруг игрока
+const RIPPLE_WORLD_SIZE = 10.0;
 
 export class WaterSystem {
   constructor(renderer, scene, camera, materials, preset, renderW, renderH) {
@@ -21,7 +22,6 @@ export class WaterSystem {
     this.waterY = HALL.waterY;
     this.time = 0;
 
-    // Зеркальная камера и матрицы проекции отражения
     this.reflCamera = new THREE.PerspectiveCamera();
     this.waterTexMatrix = new THREE.Matrix4();
     this.floorTexMatrix = new THREE.Matrix4();
@@ -40,7 +40,6 @@ export class WaterSystem {
     this.pendingDropStrength = 0;
     this.pendingDropRadius = 0.05;
 
-    // Мини-сцена для GPU ping-pong ряби
     this.simScene = new THREE.Scene();
     this.simCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.simMat = new THREE.ShaderMaterial({
@@ -65,9 +64,7 @@ export class WaterSystem {
     this.rippleTargets = [null, null];
     this.rippleReadIdx = 0;
 
-    // Поддержка HalfFloat RT на WebGL2
-    const caps = renderer.capabilities;
-    this.rippleType = caps.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    this.rippleType = renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
     this.initTargets(preset, renderW, renderH);
     this.createMeshes();
@@ -159,7 +156,7 @@ export class WaterSystem {
         uShallowColor: { value: new THREE.Color(0x88e6e8) },
         uDeepColor: { value: new THREE.Color(0x16808d) },
         uFogColor: { value: new THREE.Color(0xd7ecef) },
-        uFogDensity: { value: 0.024 },
+        uFogDensity: { value: 0.017 },
         uLightPos0: { value: new THREE.Vector3(-4.8, 6.2, -5.7) },
         uLightPos1: { value: new THREE.Vector3( 4.8, 6.2, -5.7) },
         uLightPos2: { value: new THREE.Vector3(-4.8, 6.2,  5.7) },
@@ -168,7 +165,6 @@ export class WaterSystem {
       },
     });
 
-    // Один общий лист воды под полом (перекрывает все 4 бассейна и канал)
     const waterGeo = new THREE.PlaneGeometry(HALL.width - 0.04, HALL.length - 0.04, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
     this.waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
@@ -176,22 +172,31 @@ export class WaterSystem {
     this.waterMesh.renderOrder = 2;
     this.scene.add(this.waterMesh);
 
-    // Оверлей отражения мокрых луж (только на высоком качестве)
+    // Оверлей отражения луж строится СТРОГО по 11 плитам дорожек (не перекрывает бассейны)
+    const slabGeos = DECK_SLABS.map(([x0, x1, z0, z1]) => {
+      const p = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
+      p.rotateX(-Math.PI / 2);
+      p.translate((x0 + x1) * 0.5, 0.005, (z0 + z1) * 0.5);
+      return p.toNonIndexed();
+    });
+    const floorReflGeo = mergeGeometries(slabGeos, false);
+    for (const g of slabGeos) g.dispose();
+
     this.floorReflMat = new THREE.ShaderMaterial({
       vertexShader: FLOOR_REFL_VERT,
       fragmentShader: FLOOR_REFL_FRAG,
       transparent: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
       uniforms: {
         uTextureMatrix: { value: this.floorTexMatrix },
         uReflectionTex: { value: this.floorReflTarget ? this.floorReflTarget.texture : this.refractionTarget.texture },
         uPuddleMask: { value: this.materials.puddleMask },
       },
     });
-    const floorReflGeo = new THREE.PlaneGeometry(HALL.width, HALL.length, 1, 1);
-    floorReflGeo.rotateX(-Math.PI / 2);
     this.floorReflMesh = new THREE.Mesh(floorReflGeo, this.floorReflMat);
-    this.floorReflMesh.position.y = 0.004;
     this.floorReflMesh.visible = !!this.floorReflTarget;
     this.floorReflMesh.renderOrder = 1;
     this.scene.add(this.floorReflMesh);
@@ -210,7 +215,6 @@ export class WaterSystem {
   stepRipples(dt, playerPos) {
     const rSize = this.preset.rippleSize;
     const texelWorld = RIPPLE_WORLD_SIZE / rSize;
-    // Привязка окна ряби к сетке текселей — волны не «плывут» при ходьбе
     const snappedX = Math.round(playerPos.x / texelWorld) * texelWorld;
     const snappedZ = Math.round(playerPos.z / texelWorld) * texelWorld;
     const shiftX = (snappedX - this.rippleCenter.x) / RIPPLE_WORLD_SIZE;
@@ -247,7 +251,6 @@ export class WaterSystem {
     rc.far = cam.far;
     rc.updateProjectionMatrix();
 
-    // Зеркалим позицию и направление взгляда относительно planeY
     const pos = cam.position;
     rc.position.set(pos.x, 2 * planeY - pos.y, pos.z);
 
@@ -288,12 +291,10 @@ export class WaterSystem {
     this.waterMesh.visible = false;
     this.floorReflMesh.visible = false;
 
-    // 1) Рефракция + глубина
     this.renderer.setRenderTarget(this.refractionTarget);
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
 
-    // 2) Планарное отражение воды (если камера выше поверхности)
     if (this.waterReflTarget && this.camera.position.y > this.waterY + 0.02) {
       this.renderPlanar(this.waterY, this.waterClipPlane, this.waterReflTarget, this.waterTexMatrix);
       this.waterMat.uniforms.uHasReflection.value = 1.0;
@@ -301,7 +302,6 @@ export class WaterSystem {
       this.waterMat.uniforms.uHasReflection.value = 0.0;
     }
 
-    // 3) Планарное отражение мокрых луж пола (только на High)
     if (this.floorReflTarget && this.camera.position.y > 0.05) {
       this.renderPlanar(0.0, this.floorClipPlane, this.floorReflTarget, this.floorTexMatrix);
     }
