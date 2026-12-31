@@ -23,10 +23,8 @@ export class WorldCollider {
 
   /**
    * Выталкивание капсулы строго по XZ и ТОЛЬКО от препятствий выше stepHeight.
-   * Нижняя точка сферы капсулы находится на уровне (pos.y + stepHeight), поэтому:
-   *  - швы плит пола, бортики, стенки канала (0.34 м) и ступени (0.26 м) НИКОГДА не отталкивают;
-   *  - стены зала, колонны, стенки глубоких бассейнов, перила и лестницы остаются твёрдыми;
-   *  - компонента скорости внутрь стены обнуляется (гладкое скольжение без отскока).
+   * Ключевой момент: this._seg обновляется СРАЗУ после каждого сдвига внутри shapecast,
+   * чтобы соседние треугольники стены/колонны/перил не складывали выталкивание друг с другом.
    */
   _resolveWalls(pos, velocity, height, radius, stepHeight) {
     const r = radius;
@@ -50,11 +48,9 @@ export class WorldCollider {
       this.bvh.shapecast({
         intersectsBounds: (box) => box.intersectsBox(this._box),
         intersectsTriangle: (tri) => {
-          // Игнорируем горизонтальные полы и потолки
           tri.getNormal(triN);
           if (Math.abs(triN.y) > 0.60) return false;
 
-          // Игнорируем всё, что целиком ниже порога шага (ступени, бортик, канал)
           const triMaxY = Math.max(tri.a.y, tri.b.y, tri.c.y);
           if (triMaxY <= minWallY + 0.01) return false;
 
@@ -73,11 +69,20 @@ export class WorldCollider {
             nx /= hLen;
             nz /= hLen;
 
+            // Игнорируем обратные грани (чтобы тонкие перила/лестницы не толкали внутрь себя)
+            if (nx * triN.x + nz * triN.z < -0.05) return false;
+
             const push = r - dist;
             pos.x += nx * push;
             pos.z += nz * push;
 
-            // Обнуляем только компоненту скорости, направленную внутрь стены
+            // СРАЗУ синхронизируем отрезок капсулы — иначе соседние треугольники удвоят толчок!
+            this._seg.start.x = pos.x;
+            this._seg.start.z = pos.z;
+            this._seg.end.x = pos.x;
+            this._seg.end.z = pos.z;
+
+            // Гасим только скорость внутрь стены (гладкое скольжение)
             const vn = velocity.x * nx + velocity.z * nz;
             if (vn < 0) {
               velocity.x -= nx * vn;
@@ -93,7 +98,6 @@ export class WorldCollider {
     }
   }
 
-  /** Поиск самого высокого проходимого пола прямо под игроком */
   _findGroundY(x, z, fromY, maxDrop) {
     const pts = [
       [0, 0],
@@ -116,15 +120,12 @@ export class WorldCollider {
   }
 
   moveAndSlide(footPos, velocity, dt, height, radius = PLAYER.radius, stepHeight = PLAYER.stepHeight) {
-    // 1. Горизонтальный шаг + чистое скольжение вдоль стен
     footPos.x += velocity.x * dt;
     footPos.z += velocity.z * dt;
     this._resolveWalls(footPos, velocity, height, radius, stepHeight);
 
-    // 2. Вертикальный шаг (гравитация)
     footPos.y += velocity.y * dt;
 
-    // 3. Поиск пола: позволяет легко подниматься на ступени (0.26 м) и выходить из канала (0.34 м)
     const probeFrom = footPos.y + stepHeight + 0.10;
     const snapDown = this.grounded ? stepHeight + 0.12 : 0.10;
     const groundY = this._findGroundY(footPos.x, footPos.z, probeFrom, stepHeight + 0.10 + snapDown);
@@ -141,7 +142,6 @@ export class WorldCollider {
       this.grounded = false;
     }
 
-    // 4. Потолок
     this._ray.origin.set(footPos.x, footPos.y + height * 0.5, footPos.z);
     this._ray.direction.set(0, 1, 0);
     const topHit = this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, height * 0.5 + 0.05);
@@ -153,7 +153,6 @@ export class WorldCollider {
       }
     }
 
-    // 5. Жёсткая граница зала (с гашением скорости в стену)
     const maxX = HALL.width * 0.5 - radius - 0.01;
     const maxZ = HALL.length * 0.5 - radius - 0.01;
     if (footPos.x < -maxX) {
