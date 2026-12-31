@@ -1,5 +1,23 @@
 export const STORAGE_KEY = 'still-basin.settings.v1';
 
+const POOL_WALL_T = 0.12;
+const CANAL_WALL_T = 0.06;
+
+// Единый источник правды для непересекающихся плит пола (и оверлея луж на High)
+export const DECK_SLABS = [
+  [-9.0, 9.0, -12.0, -8.5 - POOL_WALL_T],
+  [-9.0, 9.0,   8.5 + POOL_WALL_T, 12.0],
+  [-9.0, -7.6 - POOL_WALL_T, -8.5 - POOL_WALL_T, -2.9 + POOL_WALL_T],
+  [-2.0 + POOL_WALL_T, 2.0 - POOL_WALL_T, -8.5 - POOL_WALL_T, -2.9 + POOL_WALL_T],
+  [ 7.6 + POOL_WALL_T, 9.0, -8.5 - POOL_WALL_T, -2.9 + POOL_WALL_T],
+  [-9.0, 9.0, -2.9 + POOL_WALL_T, -0.9 - CANAL_WALL_T],
+  [-1.4, 1.4, -0.9 - CANAL_WALL_T,  0.9 + CANAL_WALL_T], // центральный мостик (открыт вдоль Z)
+  [-9.0, 9.0,  0.9 + CANAL_WALL_T,  2.9 - POOL_WALL_T],
+  [-9.0, -7.6 - POOL_WALL_T,  2.9 - POOL_WALL_T,  8.5 + POOL_WALL_T],
+  [-2.0 + POOL_WALL_T, 2.0 - POOL_WALL_T,  2.9 - POOL_WALL_T,  8.5 + POOL_WALL_T],
+  [ 7.6 + POOL_WALL_T, 9.0,  2.9 - POOL_WALL_T,  8.5 + POOL_WALL_T],
+];
+
 export const HALL = {
   width: 18.0,
   length: 24.0,
@@ -9,6 +27,8 @@ export const HALL = {
   canalFloorY: -0.34,
   canalHalfWidth: 0.9,
   bridgeHalfWidth: 1.4,
+  poolWallT: POOL_WALL_T,
+  canalWallT: CANAL_WALL_T,
   pools: [
     { id: 'nw', cx: -4.8, cz: -5.7, w: 5.6, d: 5.6, floorY: -1.04 },
     { id: 'ne', cx:  4.8, cz: -5.7, w: 5.6, d: 5.6, floorY: -1.04 },
@@ -26,17 +46,17 @@ export const PLAYER = {
   eyeCrouch: 1.00,
   crouchDuration: 0.4,
   crouchTiltDeg: 7.0,
-  stepHeight: 0.34,
+  stepHeight: 0.38, // уверенно и симметрично перешагивает 0.34 м стенку канала и ступени
   walkSpeed: 3.1,
   runSpeed: 5.3,
   crouchSpeed: 1.75,
   gravity: 18.0,
-  smoothCameraTau: 0.12, // 0.10–0.15 с независимо от FPS
+  smoothCameraTau: 0.12,
 };
 
 export const DEFAULT_SETTINGS = {
-  quality: 'medium', // low | medium | high
-  resolution: 720,   // 480 | 720 | 1080
+  quality: 'medium',
+  resolution: 720,
   fov: 70,
   sensitivity: 1.0,
   smoothCamera: true,
@@ -53,14 +73,16 @@ export const DEFAULT_SETTINGS = {
   volAmbient: 0.7,
 };
 
-// Профили с учётом Android Chrome / Adreno 725
+// Качество НЕ влияет на разрешение — только на эффекты, тени, AO и отражения
 export const QUALITY_PRESETS = {
   low: {
     aoEnabled: false,
     aoHalfRes: true,
     aoSamples: 4,
     denoiseSamples: 2,
+    aoIntensity: 1.2,
     bloomEnabled: false,
+    bloomIntensity: 0.0,
     smaaEnabled: false,
     shadowsEnabled: false,
     shadowMapSize: 512,
@@ -70,40 +92,41 @@ export const QUALITY_PRESETS = {
     floorReflectionSize: 256,
     refractionScale: 0.5,
     rippleSize: 64,
-    maxPixelRatio: 1.0,
   },
   medium: {
     aoEnabled: true,
     aoHalfRes: true,
     aoSamples: 8,
     denoiseSamples: 4,
+    aoIntensity: 1.7,
     bloomEnabled: true,
+    bloomIntensity: 0.30,
     smaaEnabled: true,
     shadowsEnabled: true,
     shadowMapSize: 1024,
     waterReflection: true,
-    waterReflectionSize: 512,
+    waterReflectionSize: 384,
     floorReflection: false,
-    floorReflectionSize: 512,
+    floorReflectionSize: 256,
     refractionScale: 0.75,
     rippleSize: 128,
-    maxPixelRatio: 1.5,
   },
   high: {
     aoEnabled: true,
-    aoHalfRes: false,
-    aoSamples: 16,
+    aoHalfRes: true,      // на Adreno 725 в 3 раза быстрее full-res при почти том же качестве
+    aoSamples: 12,
     denoiseSamples: 6,
+    aoIntensity: 2.15,
     bloomEnabled: true,
+    bloomIntensity: 0.42,
     smaaEnabled: true,
     shadowsEnabled: true,
     shadowMapSize: 2048,
     waterReflection: true,
-    waterReflectionSize: 1024,
+    waterReflectionSize: 768,
     floorReflection: true,
-    floorReflectionSize: 512,
+    floorReflectionSize: 384,
     refractionScale: 1.0,
     rippleSize: 256,
-    maxPixelRatio: 2.0,
   },
 };
