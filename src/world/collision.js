@@ -11,31 +11,33 @@ export class WorldCollider {
       throw new Error('Не удалось объединить геометрию столкновений');
     }
     this.bvh = new MeshBVH(this.merged, { maxLeafTris: 8 });
+    this.grounded = true;
 
     this._box = new THREE.Box3();
     this._seg = new THREE.Line3();
     this._triPoint = new THREE.Vector3();
     this._capPoint = new THREE.Vector3();
     this._triNormal = new THREE.Vector3();
-    this._delta = new THREE.Vector3();
     this._ray = new THREE.Ray();
   }
 
   /**
-   * Проход A: разрешение ТОЛЬКО вертикальных/крутых стен строго по XZ.
-   * Классификация по нормали самого треугольника (triNormal.y), а не по вектору угла —
-   * исключает подъём по стенам и асимметричное отталкивание!
+   * Выталкивание капсулы строго по XZ и ТОЛЬКО от препятствий выше stepHeight.
+   * Нижняя точка сферы капсулы находится на уровне (pos.y + stepHeight), поэтому:
+   *  - швы плит пола, бортики, стенки канала (0.34 м) и ступени (0.26 м) НИКОГДА не отталкивают;
+   *  - стены зала, колонны, стенки глубоких бассейнов, перила и лестницы остаются твёрдыми;
+   *  - компонента скорости внутрь стены обнуляется (гладкое скольжение без отскока).
    */
-  _pushHorizontal(pos, height, radius) {
-    let blocked = false;
+  _resolveWalls(pos, velocity, height, radius, stepHeight) {
     const r = radius;
-    const delta = this._delta;
+    const minWallY = pos.y + stepHeight;
+    const startY = minWallY + r;
+    const endY = Math.max(startY, pos.y + height - r);
     const triN = this._triNormal;
 
     for (let iter = 0; iter < 4; iter++) {
-      // Нижний край цилиндра приподнят на 0.04 м от пола, чтобы не цепляться за швы плит
-      this._seg.start.set(pos.x, pos.y + r, pos.z);
-      this._seg.end.set(pos.x, pos.y + Math.max(r + 0.06, height - r), pos.z);
+      this._seg.start.set(pos.x, startY, pos.z);
+      this._seg.end.set(pos.x, endY, pos.z);
 
       this._box.makeEmpty();
       this._box.expandByPoint(this._seg.start);
@@ -48,28 +50,40 @@ export class WorldCollider {
       this.bvh.shapecast({
         intersectsBounds: (box) => box.intersectsBox(this._box),
         intersectsTriangle: (tri) => {
+          // Игнорируем горизонтальные полы и потолки
           tri.getNormal(triN);
-          // Полы и потолки игнорируем — их обрабатывают отдельные проходы
-          if (Math.abs(triN.y) > 0.62) return false;
+          if (Math.abs(triN.y) > 0.60) return false;
+
+          // Игнорируем всё, что целиком ниже порога шага (ступени, бортик, канал)
+          const triMaxY = Math.max(tri.a.y, tri.b.y, tri.c.y);
+          if (triMaxY <= minWallY + 0.01) return false;
 
           const dist = tri.closestPointToSegment(this._seg, this._triPoint, this._capPoint);
           if (dist < r) {
-            // Строго горизонтальное выталкивание по XZ
-            delta.set(this._capPoint.x - this._triPoint.x, 0, this._capPoint.z - this._triPoint.z);
-            let hLen = delta.length();
-            if (hLen < 1e-5) {
-              delta.set(triN.x, 0, triN.z);
-              hLen = delta.length();
-              if (hLen < 1e-5) return false;
-            }
-            delta.multiplyScalar(1 / hLen);
+            let nx = this._capPoint.x - this._triPoint.x;
+            let nz = this._capPoint.z - this._triPoint.z;
+            let hLen = Math.hypot(nx, nz);
 
-            // Глубина проникновения в плоскости XZ (для гладких углов)
-            const depth = r - dist;
-            pos.x += delta.x * depth;
-            pos.z += delta.z * depth;
+            if (hLen < 1e-4) {
+              nx = triN.x;
+              nz = triN.z;
+              hLen = Math.hypot(nx, nz);
+              if (hLen < 1e-4) return false;
+            }
+            nx /= hLen;
+            nz /= hLen;
+
+            const push = r - dist;
+            pos.x += nx * push;
+            pos.z += nz * push;
+
+            // Обнуляем только компоненту скорости, направленную внутрь стены
+            const vn = velocity.x * nx + velocity.z * nz;
+            if (vn < 0) {
+              velocity.x -= nx * vn;
+              velocity.z -= nz * vn;
+            }
             pushed = true;
-            blocked = true;
           }
           return false;
         },
@@ -77,19 +91,16 @@ export class WorldCollider {
 
       if (!pushed) break;
     }
-
-    return blocked;
   }
 
-  /** Проход вниз: ищем самый высокий проходимый пол под капсулой (центр + 4 точки опоры) */
-  _findGroundY(x, z, fromY, maxDrop, radius) {
-    const r = radius * 0.55;
+  /** Поиск самого высокого проходимого пола прямо под игроком */
+  _findGroundY(x, z, fromY, maxDrop) {
     const pts = [
       [0, 0],
-      [r, 0],
-      [-r, 0],
-      [0, r],
-      [0, -r],
+      [0.10, 0],
+      [-0.10, 0],
+      [0, 0.10],
+      [0, -0.10],
     ];
     let bestY = -Infinity;
 
@@ -97,79 +108,40 @@ export class WorldCollider {
       this._ray.origin.set(x + ox, fromY, z + oz);
       this._ray.direction.set(0, -1, 0);
       const hit = this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, maxDrop);
-      if (hit && hit.face && hit.face.normal.y > 0.62) {
+      if (hit && hit.face && hit.face.normal.y > 0.65) {
         if (hit.point.y > bestY) bestY = hit.point.y;
       }
     }
     return bestY;
   }
 
-  /**
-   * 3-проходное перемещение капсулы:
-   *  A) горизонтальное скольжение
-   *  B) симметричный подъём на ступень / стенку канала (<= stepHeight)
-   *  C) гравитация, приземление и потолок
-   */
   moveAndSlide(footPos, velocity, dt, height, radius = PLAYER.radius, stepHeight = PLAYER.stepHeight) {
-    const moveX = velocity.x * dt;
-    const moveZ = velocity.z * dt;
-    const prevY = footPos.y;
-    const wasGrounded = velocity.y <= 0.01 &&
-      this._findGroundY(footPos.x, footPos.z, footPos.y + 0.12, 0.28, radius) > -Infinity;
+    // 1. Горизонтальный шаг + чистое скольжение вдоль стен
+    footPos.x += velocity.x * dt;
+    footPos.z += velocity.z * dt;
+    this._resolveWalls(footPos, velocity, height, radius, stepHeight);
 
-    // A) Обычный горизонтальный шаг
-    const trialA = new THREE.Vector3(footPos.x + moveX, footPos.y, footPos.z + moveZ);
-    const blocked = this._pushHorizontal(trialA, height, radius);
-
-    let chosenX = trialA.x;
-    let chosenZ = trialA.z;
-    let chosenY = footPos.y;
-
-    // B) Если упёрлись в невысокую ступеньку / бортик / стенку канала — проверяем шаг вверх!
-    if (blocked && wasGrounded && (Math.abs(moveX) + Math.abs(moveZ) > 1e-5)) {
-      const distA = Math.hypot(trialA.x - footPos.x, trialA.z - footPos.z);
-
-      // Проверяем свободное место над головой перед шагом вверх
-      this._ray.origin.set(footPos.x, footPos.y + height * 0.5, footPos.z);
-      this._ray.direction.set(0, 1, 0);
-      const ceilHit = this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, height * 0.5 + stepHeight + 0.04);
-
-      if (!ceilHit) {
-        const trialB = new THREE.Vector3(footPos.x + moveX, footPos.y + stepHeight, footPos.z + moveZ);
-        this._pushHorizontal(trialB, height, radius);
-        const distB = Math.hypot(trialB.x - footPos.x, trialB.z - footPos.z);
-
-        // Принимаем шаг вверх только если он реально продвинул нас дальше обычного прохода
-        if (distB > distA + 0.004) {
-          const landY = this._findGroundY(trialB.x, trialB.z, footPos.y + stepHeight + 0.08, stepHeight + 0.14, radius);
-          if (landY > footPos.y + 0.005 && landY <= footPos.y + stepHeight + 0.02) {
-            chosenX = trialB.x;
-            chosenZ = trialB.z;
-            chosenY = landY;
-          }
-        }
-      }
-    }
-
-    footPos.x = chosenX;
-    footPos.z = chosenZ;
-    footPos.y = chosenY;
-
-    // C) Вертикальное движение + приземление / потолок
+    // 2. Вертикальный шаг (гравитация)
     footPos.y += velocity.y * dt;
 
-    let hitGround = false;
-    const probeFrom = Math.max(prevY, footPos.y) + stepHeight * 0.45;
-    const dropDist = (probeFrom - footPos.y) + 0.14;
-    const groundY = this._findGroundY(footPos.x, footPos.z, probeFrom, dropDist, radius);
+    // 3. Поиск пола: позволяет легко подниматься на ступени (0.26 м) и выходить из канала (0.34 м)
+    const probeFrom = footPos.y + stepHeight + 0.10;
+    const snapDown = this.grounded ? stepHeight + 0.12 : 0.10;
+    const groundY = this._findGroundY(footPos.x, footPos.z, probeFrom, stepHeight + 0.10 + snapDown);
 
-    if (groundY > -Infinity && footPos.y <= groundY + (wasGrounded ? 0.08 : 0.02)) {
-      footPos.y = groundY;
-      velocity.y = 0;
-      hitGround = true;
+    if (groundY > -Infinity && groundY <= footPos.y + stepHeight + 0.02) {
+      if (footPos.y <= groundY + snapDown) {
+        footPos.y = groundY;
+        if (velocity.y < 0) velocity.y = 0;
+        this.grounded = true;
+      } else {
+        this.grounded = false;
+      }
+    } else {
+      this.grounded = false;
     }
 
-    // Проверка потолка
+    // 4. Потолок
     this._ray.origin.set(footPos.x, footPos.y + height * 0.5, footPos.z);
     this._ray.direction.set(0, 1, 0);
     const topHit = this.bvh.raycastFirst(this._ray, THREE.FrontSide, 0, height * 0.5 + 0.05);
@@ -181,17 +153,30 @@ export class WorldCollider {
       }
     }
 
-    // Жёсткая граница зала
-    const maxX = HALL.width * 0.5 - radius - 0.02;
-    const maxZ = HALL.length * 0.5 - radius - 0.02;
-    footPos.x = THREE.MathUtils.clamp(footPos.x, -maxX, maxX);
-    footPos.z = THREE.MathUtils.clamp(footPos.z, -maxZ, maxZ);
+    // 5. Жёсткая граница зала (с гашением скорости в стену)
+    const maxX = HALL.width * 0.5 - radius - 0.01;
+    const maxZ = HALL.length * 0.5 - radius - 0.01;
+    if (footPos.x < -maxX) {
+      footPos.x = -maxX;
+      if (velocity.x < 0) velocity.x = 0;
+    } else if (footPos.x > maxX) {
+      footPos.x = maxX;
+      if (velocity.x > 0) velocity.x = 0;
+    }
+    if (footPos.z < -maxZ) {
+      footPos.z = -maxZ;
+      if (velocity.z < 0) velocity.z = 0;
+    } else if (footPos.z > maxZ) {
+      footPos.z = maxZ;
+      if (velocity.z > 0) velocity.z = 0;
+    }
     if (footPos.y < -2.0) {
       footPos.y = HALL.poolFloorY;
       velocity.y = 0;
+      this.grounded = true;
     }
 
-    return { hitGround };
+    return { hitGround: this.grounded };
   }
 
   canStand(footPos, radius = PLAYER.radius * 0.85) {
