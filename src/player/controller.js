@@ -10,6 +10,7 @@ export class PlayerController {
     this.waterSystem = waterSystem;
 
     this.footPos = new THREE.Vector3(HALL.spawn.x, HALL.spawn.y, HALL.spawn.z);
+    this.camPosY = HALL.spawn.y; // плавное сглаживание ступенек для камеры
     this.velocity = new THREE.Vector3();
     this.wantCrouch = false;
     this.isCrouching = false;
@@ -18,7 +19,6 @@ export class PlayerController {
     this.waterDepth = 0;
     this.rippleTimer = 0;
 
-    // Тусклый фонарик с мягкими краями и лёгким запаздыванием
     this.flashTarget = new THREE.Object3D();
     this.flashlight = new THREE.SpotLight(0xfff4df, 0, 14.0, Math.PI * 0.23, 0.72, 1.5);
     this.flashlight.castShadow = shadowsEnabled;
@@ -38,6 +38,7 @@ export class PlayerController {
     this._moveDir = new THREE.Vector3();
     this._camFwd = new THREE.Vector3();
     this._camPosGoal = new THREE.Vector3();
+    this._smoothFoot = new THREE.Vector3();
   }
 
   toggleCrouch() {
@@ -59,17 +60,13 @@ export class PlayerController {
   }
 
   update(dt, input, settings) {
-    // 1. Ввод взгляда
     const look = input.consumeLook();
     this.cameraRig.addLook(look.dx, look.dy, settings.sensitivity);
 
-    // 2. Присед (под низким потолком встать нельзя)
     if (this.wantCrouch) {
       this.isCrouching = true;
-    } else if (this.isCrouching) {
-      if (this.collider.canStand(this.footPos)) {
-        this.isCrouching = false;
-      }
+    } else if (this.isCrouching && this.collider.canStand(this.footPos)) {
+      this.isCrouching = false;
     }
 
     const targetHeight = this.isCrouching ? PLAYER.crouchHeight : PLAYER.standHeight;
@@ -77,23 +74,30 @@ export class PlayerController {
     const eyeAlpha = 1.0 - Math.exp(-dt * 9.0);
     this.eyeHeight += (targetEye - this.eyeHeight) * eyeAlpha;
 
-    // 3. Глубина воды и замедление движения
     this.waterDepth = this.collider.getWaterDepth(this.footPos.x, this.footPos.z, this.footPos.y);
     let waterSlow = 1.0;
     if (this.waterDepth > 0.72) waterSlow = 0.56;
     else if (this.waterDepth > 0.35) waterSlow = 0.68;
     else if (this.waterDepth > 0.08) waterSlow = 0.84;
 
-    // 4. Движение по XZ относительно текущего поворота камеры
     const axes = input.getMoveAxes();
-    const isSprinting = input.isSprinting() && !this.isCrouching && axes.z < 0.05 && (Math.abs(axes.x) + Math.abs(axes.z) > 0.1);
-    const baseSpeed = this.isCrouching ? PLAYER.crouchSpeed : (isSprinting ? PLAYER.runSpeed : PLAYER.walkSpeed);
+    const isSprinting =
+      input.isSprinting() &&
+      !this.isCrouching &&
+      axes.z < 0.05 &&
+      Math.abs(axes.x) + Math.abs(axes.z) > 0.1;
+    const baseSpeed = this.isCrouching
+      ? PLAYER.crouchSpeed
+      : isSprinting
+        ? PLAYER.runSpeed
+        : PLAYER.walkSpeed;
     const speed = baseSpeed * waterSlow;
 
     const yaw = this.cameraRig.currentYaw;
     this._fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
     this._right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-    this._moveDir.set(0, 0, 0)
+    this._moveDir
+      .set(0, 0, 0)
       .addScaledVector(this._fwd, -axes.z)
       .addScaledVector(this._right, axes.x);
 
@@ -102,32 +106,27 @@ export class PlayerController {
     this.velocity.z += (this._moveDir.z * speed - this.velocity.z) * accel;
     this.velocity.y -= PLAYER.gravity * dt;
 
-    // Перемещение + BVH коллизия
-    this.footPos.x += this.velocity.x * dt;
-    this.footPos.z += this.velocity.z * dt;
-    this.footPos.y += this.velocity.y * dt;
+    this.collider.moveAndSlide(this.footPos, this.velocity, dt, targetHeight, PLAYER.radius, PLAYER.stepHeight);
 
-    const res = this.collider.resolveCapsule(this.footPos, targetHeight, PLAYER.radius, PLAYER.stepHeight);
-    if (res.hitGround && this.velocity.y < 0) {
-      this.velocity.y = 0;
-    }
+    // Плавный подъём/спуск глаз по ступеням и стенке канала (без резкого рывка)
+    const camYAlpha = 1.0 - Math.exp(-dt * 14.0);
+    this.camPosY += (this.footPos.y - this.camPosY) * camYAlpha;
+    this._smoothFoot.set(this.footPos.x, this.camPosY, this.footPos.z);
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const speedNorm = THREE.MathUtils.clamp(horizSpeed / PLAYER.runSpeed, 0, 1);
 
-    // 5. Круги на воде при ходьбе в бассейне/канале
     if (this.waterDepth > 0.03 && horizSpeed > 0.25) {
       this.rippleTimer -= dt;
       if (this.rippleTimer <= 0) {
-        const strength = isSprinting ? 0.30 : (this.isCrouching ? 0.11 : 0.20);
+        const strength = isSprinting ? 0.30 : this.isCrouching ? 0.11 : 0.20;
         this.waterSystem.addRipple(this.footPos.x, this.footPos.z, strength, isSprinting ? 0.50 : 0.38);
         this.rippleTimer = isSprinting ? 0.16 : 0.28;
       }
     }
 
-    // 6. Обновление камеры
     this.cameraRig.update(dt, {
-      footPos: this.footPos,
+      footPos: this._smoothFoot,
       eyeHeight: this.eyeHeight,
       speedNorm,
       isSprinting,
@@ -136,7 +135,6 @@ export class PlayerController {
       headBobbing: settings.headBobbing,
     });
 
-    // 7. Запаздывающий фонарик
     const fAlpha = 1.0 - Math.exp(-dt * 11.0);
     this._camFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this._camPosGoal.copy(this.camera.position).addScaledVector(this._right, 0.14);
