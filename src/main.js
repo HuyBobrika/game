@@ -57,11 +57,13 @@ async function bootstrap() {
 
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() || 4);
   const scene = new THREE.Scene();
-  const fogColor = new THREE.Color(0xd7ecef);
-  scene.background = fogColor.clone();
-  scene.fog = new THREE.FogExp2(fogColor, 0.024);
+  const dryFogColor = new THREE.Color(0xd7ecef);
+  const wetFogColor = new THREE.Color(0x166d78);
+  const dryFogDensity = 0.017;
+  scene.background = dryFogColor.clone();
+  scene.fog = new THREE.FogExp2(dryFogColor, dryFogDensity);
 
-  const sizeInfo = computeRenderSize(stageEl, settings.resolution, preset.maxPixelRatio);
+  let sizeInfo = computeRenderSize(stageEl, settings.resolution);
   renderer.setPixelRatio(1);
   renderer.setSize(sizeInfo.renderW, sizeInfo.renderH, false);
 
@@ -73,11 +75,11 @@ async function bootstrap() {
 
   setProgress(60, 'Построение Белого зала 001…');
   await yieldFrame();
-  const room = buildReferenceRoom(materials, preset.shadowsEnabled);
+  const room = buildReferenceRoom(materials, preset.shadowsEnabled, preset.shadowMapSize);
   scene.add(room.group);
   renderer.shadowMap.enabled = preset.shadowsEnabled;
 
-  // Запекаем лёгкое окружение (PMREM) из самого зала для бликов глянцевых колонн и хрома
+  // Запекаем лёгкое окружение (PMREM) для бликов глянцевых колонн и хрома
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color(0xcce4e8);
@@ -97,7 +99,7 @@ async function bootstrap() {
   envScene.add(envBottom);
   const envRT = pmrem.fromScene(envScene, 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.85;
+  scene.environmentIntensity = 0.9;
   envTop.geometry.dispose();
   envTop.material.dispose();
   envBottom.geometry.dispose();
@@ -150,7 +152,6 @@ async function bootstrap() {
     onTogglePause: () => setPaused(!paused),
   });
 
-  // Синхронизация базовых настроек паузы
   if (selQuality) selQuality.value = settings.quality;
   if (selResolution) selResolution.value = String(settings.resolution);
   if (chkSmooth) chkSmooth.checked = settings.smoothCamera;
@@ -159,20 +160,31 @@ async function bootstrap() {
   function applyResizeAndQuality(rebuild = false) {
     const s = getSettings();
     preset = QUALITY_PRESETS[s.quality] || QUALITY_PRESETS.medium;
-    const info = computeRenderSize(stageEl, s.resolution, preset.maxPixelRatio);
-    renderer.setSize(info.renderW, info.renderH, false);
+    sizeInfo = computeRenderSize(stageEl, s.resolution);
+    renderer.setSize(sizeInfo.renderW, sizeInfo.renderH, false);
     renderer.shadowMap.enabled = preset.shadowsEnabled;
-    if (room.sunLight) room.sunLight.castShadow = preset.shadowsEnabled;
+
+    if (room.sunLight) {
+      room.sunLight.castShadow = preset.shadowsEnabled;
+      if (room.sunLight.shadow.mapSize.x !== preset.shadowMapSize) {
+        room.sunLight.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+        if (room.sunLight.shadow.map) {
+          room.sunLight.shadow.map.dispose();
+          room.sunLight.shadow.map = null;
+        }
+      }
+    }
+
     controller.setShadowsEnabled(preset.shadowsEnabled);
-    camera.aspect = info.aspect;
+    camera.aspect = sizeInfo.aspect;
     camera.fov = s.fov;
     camera.updateProjectionMatrix();
 
-    waterSystem.resize(preset, info.renderW, info.renderH);
+    waterSystem.resize(preset, sizeInfo.renderW, sizeInfo.renderH);
     if (rebuild) {
-      post.rebuild(preset, info.renderW, info.renderH);
+      post.rebuild(preset, sizeInfo.renderW, sizeInfo.renderH);
     } else {
-      post.setSize(info.renderW, info.renderH);
+      post.setSize(sizeInfo.renderW, sizeInfo.renderH);
     }
   }
 
@@ -216,7 +228,6 @@ async function bootstrap() {
 
   btnResume?.addEventListener('click', () => setPaused(false));
 
-  // Первый кадр до показа кнопки старта
   controller.update(0.016, input, getSettings());
   waterSystem.updateAndRenderPrepasses(0.016, controller.footPos);
   post.render();
@@ -225,13 +236,10 @@ async function bootstrap() {
   loadingScreen.hidden = true;
   startScreen.hidden = false;
 
-  // Главный цикл (THREE.Timer вместо устаревшего Clock в r187)
   const timer = new THREE.Timer();
   let fpsFrames = 0;
   let fpsTime = 0;
   let currentFps = 0;
-  const dryFogColor = new THREE.Color(0xd7ecef);
-  const wetFogColor = new THREE.Color(0x166d78);
 
   function frame(timestamp) {
     requestAnimationFrame(frame);
@@ -242,11 +250,10 @@ async function bootstrap() {
       controller.update(dt, input, getSettings());
     }
 
-    // Реакция на погружение головы ниже уровня воды
     const underwater = camera.position.y < HALL.waterY;
     hud.setUnderwater(underwater);
     scene.fog.color.copy(underwater ? wetFogColor : dryFogColor);
-    scene.fog.density = underwater ? 0.34 : 0.024;
+    scene.fog.density = underwater ? 0.34 : dryFogDensity;
     scene.background.copy(scene.fog.color);
 
     waterSystem.updateAndRenderPrepasses(dt, controller.footPos);
@@ -261,7 +268,7 @@ async function bootstrap() {
         fpsTime = 0;
         const p = controller.footPos;
         hud.setStats(
-          `FPS ${currentFps} | ${getSettings().quality} ${getSettings().resolution}p\n` +
+          `FPS ${currentFps} | ${getSettings().quality} ${sizeInfo.renderW}x${sizeInfo.renderH}\n` +
           `XYZ ${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)} | вода ${controller.waterDepth.toFixed(2)}м`
         );
       }
