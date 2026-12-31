@@ -31,7 +31,6 @@ export class PostPipeline {
     this.height = height;
     this.preset = preset;
 
-    // multisampling: 0 критически важен для Adreno 725 и N8AO
     const composer = new EffectComposer(this.renderer, {
       frameBufferType: THREE.HalfFloatType,
       multisampling: 0,
@@ -46,9 +45,9 @@ export class PostPipeline {
         const aoPass = new N8AOPostPass(this.scene, this.camera, width, height);
         aoPass.configuration.gammaCorrection = false;
         aoPass.configuration.halfRes = preset.aoHalfRes;
-        aoPass.configuration.aoRadius = 1.15;
-        aoPass.configuration.distanceFalloff = 0.85;
-        aoPass.configuration.intensity = 1.85;
+        aoPass.configuration.aoRadius = 1.2;
+        aoPass.configuration.distanceFalloff = 0.9;
+        aoPass.configuration.intensity = preset.aoIntensity ?? 1.85;
         aoPass.configuration.aoSamples = preset.aoSamples;
         aoPass.configuration.denoiseSamples = preset.denoiseSamples;
         aoPass.configuration.color = new THREE.Color(0x0b1d22);
@@ -66,22 +65,21 @@ export class PostPipeline {
       effects.push(
         new BloomEffect({
           mipmapBlur: true,
-          luminanceThreshold: 1.05,
-          luminanceSmoothing: 0.25,
-          intensity: 0.34,
-          radius: 0.62,
+          luminanceThreshold: 1.02,
+          luminanceSmoothing: 0.28,
+          intensity: preset.bloomIntensity ?? 0.34,
+          radius: 0.65,
         })
       );
     }
 
     effects.push(
       new VignetteEffect({
-        offset: 0.34,
-        darkness: 0.30,
+        offset: 0.36,
+        darkness: 0.28,
       })
     );
 
-    // AgX даёт мягкие «плёночные» пересветы световых колодцев и чистую бирюзу
     effects.push(
       new ToneMappingEffect({
         mode: ToneMappingMode.AGX,
