@@ -36,6 +36,49 @@ export function applyWorldBoxUVs(geometry, metersPerRepeat = 1.0, offsetX = 0, o
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 }
 
+function createSoftLightShaftMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color(0.84, 0.96, 1.0) },
+      uOpacity: { value: 0.085 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        // Плавное затухание по вертикали (сверху мягко начинается, книзу растворяется)
+        float vFade = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+        vFade = pow(vFade, 1.45);
+        // Мягкое затухание боковых граней (исчезает жёсткий силуэт конуса)
+        float edge = abs(dot(normalize(vNormalW), normalize(vViewDir)));
+        float sideFade = pow(edge, 2.8);
+        float alpha = vFade * sideFade * uOpacity;
+        gl_FragColor = vec4(uColor * alpha, alpha);
+      }
+    `,
+  });
+}
+
 export function createMaterials(maxAniso = 4) {
   const disposables = [];
   const trackTex = (set) => {
@@ -45,7 +88,7 @@ export function createMaterials(maxAniso = 4) {
     return set;
   };
 
-  // 1) Мелкая белая мозаика стен (1 сетка = 0.8 м, 10×10 плиток → плитка 8×8 см)
+  // 1) Мелкая белая мозаика стен (0.8 м, 10×10 → 8×8 см)
   const whiteMosaic = trackTex(createGridTileSet({
     size: 512,
     tiles: 10,
@@ -61,7 +104,7 @@ export function createMaterials(maxAniso = 4) {
     maxAniso,
   }));
 
-  // 2) Мокрый пол — крупная белая плитка 25×25 см (1 сетка = 1.0 м, 4×4 плитки) + лужи
+  // 2) Мокрый пол — крупная плитка 25×25 см (1.0 м, 4×4) + лужи
   const wetFloorTile = trackTex(createGridTileSet({
     size: 512,
     tiles: 4,
@@ -70,14 +113,14 @@ export function createMaterials(maxAniso = 4) {
     groutRGB: [152, 164, 167],
     tintRGB: [-4, 5, 8],
     colorJitter: 8,
-    tileRoughness: 0.16,
+    tileRoughness: 0.15,
     groutRoughness: 0.80,
     wetPuddles: true,
     seed: 23,
     maxAniso,
   }));
 
-  // 3) Бирюзовая мозаика бассейнов (1 сетка = 0.6 м, 10×10 плиток → 6×6 см)
+  // 3) Бирюзовая мозаика бассейнов (0.6 м, 10×10 → 6×6 см)
   const aquaMosaic = trackTex(createGridTileSet({
     size: 512,
     tiles: 10,
@@ -93,10 +136,7 @@ export function createMaterials(maxAniso = 4) {
     maxAniso,
   }));
 
-  // 4) Белая штукатурка потолка и колодцев
   const plaster = trackTex(createPlasterSet(256, 313));
-
-  // Маска луж для планарного отражения пола (High quality)
   const puddleMask = createPuddleMaskTexture(256, 777);
   disposables.push(puddleMask);
 
@@ -119,7 +159,7 @@ export function createMaterials(maxAniso = 4) {
       normalMap: wetFloorTile.normalMap,
       normalScale: new THREE.Vector2(0.45, 0.45),
       roughnessMap: wetFloorTile.roughnessMap,
-      roughness: 0.92,
+      roughness: 0.90,
       metalness: 0.04,
     }),
 
@@ -137,11 +177,11 @@ export function createMaterials(maxAniso = 4) {
     columnGlossy: new THREE.MeshPhysicalMaterial({
       color: 0xf4f9fa,
       vertexColors: true,
-      roughness: 0.08,
+      roughness: 0.07,
       metalness: 0.0,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      reflectivity: 0.85,
+      clearcoatRoughness: 0.04,
+      reflectivity: 0.9,
     }),
 
     ceilingPlaster: new THREE.MeshStandardMaterial({
@@ -154,8 +194,8 @@ export function createMaterials(maxAniso = 4) {
     }),
 
     chrome: new THREE.MeshStandardMaterial({
-      color: 0xd9e3e6,
-      roughness: 0.18,
+      color: 0xdbe5e8,
+      roughness: 0.16,
       metalness: 0.94,
     }),
 
@@ -171,27 +211,17 @@ export function createMaterials(maxAniso = 4) {
       metalness: 0.6,
     }),
 
-    // Светящиеся диффузоры световых колодцев (ярче 1.0 для мягкого bloom + AgX)
     skylightGlow: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.85, 2.02, 2.12),
+      color: new THREE.Color(1.9, 2.08, 2.18),
       side: THREE.DoubleSide,
     }),
 
-    // Мягкий объёмный луч из колодца
-    lightShaft: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.82, 0.95, 1.0),
-      transparent: true,
-      opacity: 0.042,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }),
+    lightShaft: createSoftLightShaftMaterial(),
 
-    // Мягкая тёмная ниша закрытых арок (подсказка на будущие комнаты)
     alcoveDeep: new THREE.MeshStandardMaterial({
-      color: 0x2a454b,
-      roughness: 0.65,
-      metalness: 0.05,
+      color: 0x264147,
+      roughness: 0.72,
+      metalness: 0.04,
     }),
 
     puddleMask,
